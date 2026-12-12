@@ -60,15 +60,16 @@ export function createWorkspacePersistenceController({
   getActiveName = () => "",
   getActiveTabId = () => "",
   getActiveGeneration = () => 0,
-  hasTab = () => false,
+  getTabById = () => null,
   isCurrentRequest = () => true,
   getRecentTabIds = () => [],
   postWorkspaceAction = () => Promise.resolve(false),
+  logWarning = () => {},
   updateWorkspaceLocation = () => {},
 } = {}) {
   const restoreStorageKey = `${storagePrefix}.workspaceRestore`;
   const restartTabStorageKey = `${storagePrefix}.restartTab`;
-  const activeTabPersistenceChains = new Map();
+  const selectionPersistenceChains = new Map();
   let suppressLocationUpdate = false;
   let suppressWorkspaceRestore = false;
   let disposed = false;
@@ -244,40 +245,76 @@ export function createWorkspacePersistenceController({
     rememberWorkspaceRestoreState();
   };
 
-  const persistActiveWorkspaceTab = (tabId) => {
+  const persistActiveWorkspaceSelection = (tabId, paneId = "") => {
     if (disposed) {
       return Promise.resolve(false);
     }
     const requestName = normalizeText(getActiveName());
     const generation = getActiveGeneration();
     const targetTabId = normalizeText(tabId);
+    const targetPaneId = normalizeText(paneId);
+    const tab = getTabById(targetTabId);
+    if (!tab) return Promise.resolve(false);
     const chainKey = `${generation}:${requestName}`;
-    const previous = activeTabPersistenceChains.get(chainKey) || Promise.resolve();
-    let pending = null;
-    pending = previous.catch(() => {}).then(() => {
-      if (
-        disposed
-        || !isCurrentRequest(requestName, generation)
-        || normalizeText(getActiveTabId()) !== targetTabId
-        || !hasTab(targetTabId)
-      ) {
+    const previous = selectionPersistenceChains.get(chainKey);
+    // A pane selection also activates its tab. Keep it when the deferred tab
+    // activation stage runs after the user has already focused that pane.
+    if (!targetPaneId && previous?.tab === tab && previous.paneId && previous.paneId === tab.activePaneId) {
+      return Promise.resolve(false);
+    }
+    const pending = { tab, paneId: targetPaneId, promise: null, finishWait: null };
+    selectionPersistenceChains.set(chainKey, pending);
+    previous?.finishWait?.();
+
+    const current = () => (
+      !disposed
+      && selectionPersistenceChains.get(chainKey) === pending
+      && isCurrentRequest(requestName, generation)
+      && normalizeText(getActiveTabId()) === targetTabId
+      && getTabById(targetTabId) === tab
+      && (!targetPaneId || (tab.activePaneId === targetPaneId && tab.panes.has(targetPaneId)))
+    );
+    const wait = (delay) => new Promise((resolve) => {
+      const finish = () => {
+        windowObject.clearTimeout(timer);
+        pending.finishWait = null;
+        resolve();
+      };
+      const timer = windowObject.setTimeout(finish, delay);
+      pending.finishWait = finish;
+    });
+    const action = targetPaneId ? "activate_pane" : "activate_tab";
+    const save = () => postWorkspaceAction(
+      action,
+      targetPaneId ? { tab_id: targetTabId, pane_id: targetPaneId } : { tab_id: targetTabId, recent_tab_ids: getRecentTabIds() },
+      { focus: false, preferStateActiveTab: false, applyResponse: false },
+    );
+
+    // Give consecutive clicks time to settle while preserving request order.
+    pending.promise = Promise.all([previous?.promise.catch(() => {}), wait(150)]).then(async () => {
+      if (!current()) return false;
+      try {
+        return await save();
+      } catch (error) {
+        if (!current()) return false;
+        if (error?.retryable !== true) throw error;
+      }
+      await wait(350);
+      if (!current()) return false;
+      try {
+        return await save();
+      } catch (error) {
+        if (!current()) return false;
+        if (error?.retryable !== true) throw error;
+        logWarning("[workspace] selection sync failed", { action, error: error.message });
         return false;
       }
-      return postWorkspaceAction("activate_tab", {
-        tab_id: targetTabId,
-        recent_tab_ids: getRecentTabIds(),
-      }, {
-        focus: false,
-        preferStateActiveTab: false,
-        applyResponse: false,
-      });
     }).finally(() => {
-      if (activeTabPersistenceChains.get(chainKey) === pending) {
-        activeTabPersistenceChains.delete(chainKey);
+      if (selectionPersistenceChains.get(chainKey) === pending) {
+        selectionPersistenceChains.delete(chainKey);
       }
     });
-    activeTabPersistenceChains.set(chainKey, pending);
-    return pending;
+    return pending.promise;
   };
 
   const dispose = () => {
@@ -285,7 +322,8 @@ export function createWorkspacePersistenceController({
       return false;
     }
     disposed = true;
-    activeTabPersistenceChains.clear();
+    for (const pending of selectionPersistenceChains.values()) pending.finishWait?.();
+    selectionPersistenceChains.clear();
     return true;
   };
 
@@ -295,7 +333,7 @@ export function createWorkspacePersistenceController({
     commitHomeNavigation,
     dispose,
     isDisposed: () => disposed,
-    persistActiveWorkspaceTab,
+    persistActiveWorkspaceSelection,
     readLastActiveTab,
     readRestartTabForName,
     rememberActiveTab,

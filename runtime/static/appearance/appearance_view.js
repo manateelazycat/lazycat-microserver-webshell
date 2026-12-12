@@ -1,3 +1,4 @@
+import { createOverlayScrollbar } from "../ui/overlay_scrollbar.js";
 import { themeRGBA, normalizeThemeColor } from "./theme_model.js";
 import {
   drawThemePreviewCard,
@@ -14,12 +15,17 @@ export function createAppearanceView({
     pickerBackdrop: byID("themePickerBackdrop"),
     pickerClose: byID("themePickerClose"),
     pickerList: byID("themePickerList"),
-    pickerScrollbarSensor: byID("themePickerScrollbarSensor"),
-    pickerScrollbarTrack: byID("themePickerScrollbarTrack"),
-    pickerScrollbarThumb: byID("themePickerScrollbarThumb"),
-    settingsThemePanel: byID("settingsPanelTheme"),
     settingsThemeList: byID("settingsThemeList"),
   };
+
+  const attachScrollbar = (viewport, content) => {
+    if (!viewport || !content) return null;
+    const scrollbar = createOverlayScrollbar({ documentObject, windowObject, viewport, content });
+    viewport.after(scrollbar.track);
+    return scrollbar;
+  };
+  const pickerScrollbar = attachScrollbar(byID("themePickerViewport"), elements.pickerList);
+  const settingsScrollbar = attachScrollbar(byID("settingsThemeViewport"), byID("settingsThemeSection"));
 
   const setCSS = (name, value) => {
     documentObject?.documentElement?.style?.setProperty?.(name, value);
@@ -100,9 +106,6 @@ export function createAppearanceView({
       setCSS("--dialog-button-text", theme.foreground);
       setCSS("--text", theme.foreground);
       setCSS("--muted", themeRGBA(theme.foreground, 0.68));
-      setCSS("--theme-picker-scrollbar", themeRGBA(theme.foreground, 0.3));
-      setCSS("--theme-picker-scrollbar-hover", themeRGBA(theme.foreground, 0.45));
-      setCSS("--theme-picker-scrollbar-active", themeRGBA(theme.foreground, 0.6));
       setCSS("--input-focus-border", themeRGBA(theme.accent, 0.52));
       const meta = documentObject?.querySelector?.('meta[name="theme-color"]');
       meta?.setAttribute?.("content", normalizeThemeColor(theme.background));
@@ -114,44 +117,26 @@ export function createAppearanceView({
       if (elements.pickerBackdrop) {
         elements.pickerBackdrop.hidden = true;
       }
+      pickerScrollbar?.reset();
     },
     dispose() {
       this.closePicker();
-      this.setPickerDragging(false);
-      this.setPickerScrollbarHovering(false, false);
-      this.setSettingsScrolling(false);
-      elements.pickerScrollbarTrack?.classList?.remove?.("is-visible", "has-scroll");
+      pickerScrollbar?.dispose();
+      settingsScrollbar?.dispose();
     },
     focusSelectedThemeOption() {
       elements.pickerList?.querySelector?.('.theme-picker-option[aria-selected="true"]')?.focus?.();
+      // Restoring focus can scroll to the selected theme as the picker opens.
+      pickerScrollbar?.reset();
     },
-    getPickerScrollbarMetrics(minThumbPx = 100) {
-      const viewportHeight = elements.pickerList?.clientHeight || 0;
-      const scrollHeight = elements.pickerList?.scrollHeight || 0;
-      const maxScrollTop = Math.max(0, scrollHeight - viewportHeight);
-      const trackHeight = Math.max(0, elements.pickerScrollbarTrack?.clientHeight || 0);
-      const hasScroll = maxScrollTop > 0 && trackHeight > 0;
-      const thumbHeight = hasScroll
-        ? Math.min(trackHeight, Math.max(minThumbPx, Math.round((viewportHeight / scrollHeight) * trackHeight)))
-        : 0;
-      const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
-      const scrollRatio = maxScrollTop > 0 ? elements.pickerList.scrollTop / maxScrollTop : 0;
-      return {
-        hasScroll,
-        maxScrollTop,
-        thumbHeight,
-        maxThumbTop,
-        thumbTop: maxThumbTop * scrollRatio,
-      };
+    hideSettingsScrollbar() {
+      settingsScrollbar?.reset();
     },
     isPickerOpen() {
       return Boolean(elements.pickerBackdrop && !elements.pickerBackdrop.hidden);
     },
     isPickerBackdropTarget(target) {
       return target === elements.pickerBackdrop;
-    },
-    isPickerThumbTarget(target) {
-      return target === elements.pickerScrollbarThumb;
     },
     measureCardWidth(themes) {
       const width = measureThemeCardWidth({ documentObject, themes });
@@ -162,12 +147,7 @@ export function createAppearanceView({
       if (elements.pickerBackdrop) {
         elements.pickerBackdrop.hidden = false;
       }
-    },
-    pickerScrollbarThumbRect() {
-      return elements.pickerScrollbarThumb?.getBoundingClientRect?.() || null;
-    },
-    pickerScrollbarTrackRect() {
-      return elements.pickerScrollbarTrack?.getBoundingClientRect?.() || null;
+      pickerScrollbar?.reset();
     },
     redrawOptions(options) {
       redrawOptions(elements.pickerList, options);
@@ -178,43 +158,6 @@ export function createAppearanceView({
     },
     renderSettingsThemes(options) {
       renderOptions(elements.settingsThemeList, options);
-    },
-    scrollPickerFromThumbTop(nextThumbTop, minThumbPx = 100) {
-      if (!elements.pickerList) {
-        return false;
-      }
-      const { hasScroll, maxScrollTop, maxThumbTop } = this.getPickerScrollbarMetrics(minThumbPx);
-      if (!hasScroll) {
-        return false;
-      }
-      const clampedThumbTop = Math.max(0, Math.min(maxThumbTop, nextThumbTop));
-      const scrollRatio = maxThumbTop > 0 ? clampedThumbTop / maxThumbTop : 0;
-      elements.pickerList.scrollTop = scrollRatio * maxScrollTop;
-      return true;
-    },
-    setPickerDragging(dragging) {
-      elements.pickerScrollbarThumb?.classList?.toggle?.("is-dragging", dragging === true);
-    },
-    setPickerScrollbarHovering(hovering, dragging) {
-      elements.pickerScrollbarTrack?.classList?.toggle?.("is-hovering", hovering === true || dragging === true);
-    },
-    setSettingsScrolling(scrolling) {
-      elements.settingsThemePanel?.classList?.toggle?.("is-scrolling", scrolling === true);
-      elements.settingsThemeList?.classList?.toggle?.("is-scrolling", scrolling === true);
-    },
-    syncPickerScrollbar({ visible = false, dragging = false, minThumbPx = 100 } = {}) {
-      const metrics = this.getPickerScrollbarMetrics(minThumbPx);
-      const show = visible && metrics.hasScroll;
-      elements.pickerScrollbarTrack?.classList?.toggle?.("has-scroll", metrics.hasScroll);
-      elements.pickerScrollbarTrack?.classList?.toggle?.("is-visible", show);
-      if (elements.pickerScrollbarThumb?.style) {
-        elements.pickerScrollbarThumb.style.height = metrics.hasScroll ? `${metrics.thumbHeight}px` : "0px";
-        elements.pickerScrollbarThumb.style.transform = metrics.hasScroll ? `translateY(${metrics.thumbTop}px)` : "";
-      }
-      if (!metrics.hasScroll && !dragging) {
-        this.setPickerScrollbarHovering(false, false);
-      }
-      return metrics;
     },
     themeIDFromEvent(event) {
       return String(event?.target?.closest?.(".theme-picker-option")?.dataset?.theme || "").trim();

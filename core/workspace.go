@@ -67,6 +67,10 @@ func formatTerminalResizeEpoch(epoch uint64) string {
 func (w *terminalWorkspace) snapshot() WorkspaceState {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.snapshotLocked()
+}
+
+func (w *terminalWorkspace) snapshotLocked() WorkspaceState {
 	w.refreshAutoTabLabelsLocked()
 	w.pruneRecentTabsLocked()
 
@@ -293,12 +297,6 @@ func (w *terminalWorkspace) paneForAttach(paneID string, syncRequest HistorySync
 	return nil, identity, errors.New("pane tab not found")
 }
 
-func (w *terminalWorkspace) setHistoryLimitBytes(limit int) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.setHistoryLimitBytesLocked(limit)
-}
-
 func (w *terminalWorkspace) setHistoryLimitBytesLocked(limit int) {
 	if limit <= 0 {
 		limit = historyLimitBytesForTerminalScrollback(fonts.DefaultTerminalScrollback)
@@ -340,7 +338,14 @@ func (t *terminalTab) hasPane(paneID string) bool {
 	return false
 }
 
-func (t *terminalTab) removePane(paneID string) {
+func (t *terminalTab) detachPane(paneID string) {
+	active := t.ActivePaneID
+	if active == paneID {
+		active, _ = adjacentPaneID(t.Layout, paneID)
+	}
+	t.Layout = removePaneFromLayoutNode(t.Layout, paneID)
+	t.ActivePaneID = firstExistingPaneID(active, collectLayoutPaneIDs(t.Layout, nil))
+
 	next := t.PaneIDs[:0]
 	for _, id := range t.PaneIDs {
 		if id != paneID {

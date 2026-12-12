@@ -1,5 +1,5 @@
 import { installFullscreenTuiDesktopSelectionAdapter } from "../common/index.js";
-import { isGrokFullscreenTouchCandidate } from "./grok_fullscreen_touch.js";
+import { isGrokTerminalIdentity } from "./identity.js";
 
 export const isGrokFullscreenDesktopSelectionCandidate = (
   session,
@@ -10,7 +10,7 @@ export const isGrokFullscreenDesktopSelectionCandidate = (
     applicationModifier = false,
   } = {},
 ) => (
-  isGrokFullscreenTouchCandidate(session, { mouseTracking })
+  isGrokTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 0
   && touchSelectionLayout !== true
   && applicationModifier !== true

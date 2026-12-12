@@ -40,8 +40,23 @@ export function createAttachmentsAPI({
   };
 
   return {
-    downloadURL({ targetName, paths }) {
-      return buildURL("./api/attachments/download", { targetName, paths });
+    downloadURL({ targetName, paths, filename }) {
+      const url = buildURL("./api/attachments/download", { targetName, paths });
+      if (filename && /^\/webshell\/(?:instance\/[^/]+\/)?api\/attachments\/download$/.test(url.pathname)) {
+        const safeName = filename.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, "-").replace(/^[. ]+|[. ]+$/g, "");
+        url.pathname += "/" + encodeURIComponent(safeName || "download");
+      }
+      return url;
+    },
+    async downloadBlob(url, signal) {
+      const response = await fetchImpl(url, { signal });
+      if (!response.ok) {
+        throw new Error(await readResponseText(response, `下载失败 (${response.status})`));
+      }
+      if (!/^attachment(?:;|$)/i.test(response.headers.get("Content-Disposition") || "")) {
+        throw new Error("没有收到下载文件，请检查连接后重试。");
+      }
+      return response.blob();
     },
     async list({ targetName, path = "" }) {
       if (typeof fetchImpl !== "function") {

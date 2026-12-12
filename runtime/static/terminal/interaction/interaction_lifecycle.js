@@ -70,6 +70,12 @@ export function createTerminalInteractionLifecycle({
       listen(elements.mobileHandle, "click", handlers.onMobileClose);
       listen(elements.mobileGrid, "click", handlers.onMobileAction);
       listen(elements.desktopMenu, "click", handlers.onDesktopAction);
+      listen(elements.flyout, "click", handlers.onDesktopAction);
+      listen(elements.desktopMenu, "pointerover", handlers.onParentPointerOver);
+      listen(elements.desktopMenu, "pointerleave", handlers.onMenuPointerLeave);
+      listen(elements.flyout, "pointerenter", handlers.onFlyoutPointerEnter);
+      listen(elements.flyout, "pointerleave", handlers.onMenuPointerLeave);
+      listen(elements.desktopMenu, "scroll", handlers.onParentScroll, { passive: true });
       listen(documentObject, "pointerdown", handlers.onDocumentPointerDown);
       listen(documentObject, "keydown", handlers.onDocumentKeydown, { capture: true });
       listen(windowObject, "resize", handlers.onResize);

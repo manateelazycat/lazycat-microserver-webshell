@@ -1,5 +1,5 @@
 import { installFullscreenTuiDesktopSelectionAdapter } from "../common/index.js";
-import { isCodexFullscreenTouchCandidate } from "./codex_fullscreen_touch.js";
+import { isCodexTerminalIdentity } from "./theme_adapter.js";
 
 export const isCodexFullscreenDesktopSelectionCandidate = (
   session,
@@ -9,7 +9,7 @@ export const isCodexFullscreenDesktopSelectionCandidate = (
     touchSelectionLayout = false,
   } = {},
 ) => (
-  isCodexFullscreenTouchCandidate(session, { mouseTracking })
+  isCodexTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 0
   && touchSelectionLayout !== true
 );

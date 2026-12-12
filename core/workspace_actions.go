@@ -6,13 +6,27 @@ import (
 	"strings"
 )
 
-func (w *terminalWorkspace) applyAction(request WorkspaceActionRequest) error {
+func (w *terminalWorkspace) applyAction(request WorkspaceActionRequest) (WorkspaceState, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	if request.WorkspaceGeneration != "" && request.WorkspaceGeneration != w.workspaceGeneration {
+		return WorkspaceState{}, errors.New("workspace generation changed")
+	}
+	if err := w.applyActionLocked(request); err != nil {
+		return WorkspaceState{}, err
+	}
+	state := w.snapshotLocked()
+	if request.Action == "create_tab" {
+		state.CreatedTabID = state.ActiveTabID
+	}
+	return state, nil
+}
+
+func (w *terminalWorkspace) applyActionLocked(request WorkspaceActionRequest) error {
 	switch request.Action {
 	case "create_tab":
-		return w.createTabLocked(request.TabID, request.PaneID, NormalizeCols(request.Cols), NormalizeRows(request.Rows))
+		return w.createTabLocked(request.TabID, request.PaneID, request.Label, NormalizeCols(request.Cols), NormalizeRows(request.Rows))
 	case "rename_tab":
 		return w.renameTabLocked(request.TabID, request.Label)
 	case "close_tab":
@@ -27,6 +41,8 @@ func (w *terminalWorkspace) applyAction(request WorkspaceActionRequest) error {
 		return w.restartExitedPaneLocked(request.TabID, request.PaneID, NormalizeCols(request.Cols), NormalizeRows(request.Rows))
 	case "move_pane_to_tab":
 		return w.movePaneToTabLocked(request.TabID, request.PaneID)
+	case MovePaneToExistingTab:
+		return w.movePaneToExistingTabLocked(request.TabID, request.PaneID, request.TargetTabID)
 	case "move_tab":
 		return w.moveTabLocked(request.TabID, request.Position)
 	case "reorder_tab":
@@ -42,20 +58,25 @@ func (w *terminalWorkspace) applyAction(request WorkspaceActionRequest) error {
 	}
 }
 
-func (w *terminalWorkspace) createTabLocked(sourceTabID, sourcePaneID string, cols, rows int) error {
+func (w *terminalWorkspace) createTabLocked(sourceTabID, sourcePaneID, customLabel string, cols, rows int) error {
 	initialCWD := w.resolveSourcePaneCWDLocked(sourceTabID, sourcePaneID)
 	pane, err := w.newPaneLocked(cols, rows, initialCWD)
 	if err != nil {
 		return err
 	}
 	tabID := w.nextTabIDStringLocked()
-	label := displayPathLabel(initialCWD)
+	label := strings.TrimSpace(customLabel)
+	hasCustomLabel := label != ""
+	if label == "" {
+		label = displayPathLabel(initialCWD)
+	}
 	if label == "" {
 		label = fmt.Sprintf("Shell %d", w.nextTabID-1)
 	}
 	tab := &terminalTab{
 		ID:           tabID,
 		Label:        label,
+		CustomLabel:  hasCustomLabel,
 		ActivePaneID: pane.id,
 		Layout:       &layoutNode{Type: "leaf", PaneID: pane.id},
 		PaneIDs:      []string{pane.id},
@@ -186,21 +207,11 @@ func (w *terminalWorkspace) closePaneInTabLocked(tab *terminalTab, paneID string
 	if !tab.hasPane(paneID) {
 		return errors.New("pane not found")
 	}
-	nextActivePaneID := tab.ActivePaneID
-	if tab.ActivePaneID == paneID {
-		nextActivePaneID, _ = adjacentPaneID(tab.Layout, paneID)
-	}
 	if pane := w.panes[paneID]; pane != nil {
 		delete(w.panes, paneID)
 		pane.close()
 	}
-	tab.removePane(paneID)
-	tab.Layout = removePaneFromLayoutNode(tab.Layout, paneID)
-	paneIDs := collectLayoutPaneIDs(tab.Layout, nil)
-	tab.ActivePaneID = firstExistingPaneID(nextActivePaneID, paneIDs)
-	if tab.ActivePaneID == "" && len(paneIDs) > 0 {
-		tab.ActivePaneID = paneIDs[0]
-	}
+	tab.detachPane(paneID)
 	if len(tab.PaneIDs) == 0 || tab.Layout == nil {
 		return w.closeTabLocked(tab.ID)
 	}
@@ -218,17 +229,7 @@ func (w *terminalWorkspace) movePaneToTabLocked(tabID, paneID string) error {
 	if !source.hasPane(paneID) {
 		return errors.New("pane not found")
 	}
-	nextActivePaneID := source.ActivePaneID
-	if source.ActivePaneID == paneID {
-		nextActivePaneID, _ = adjacentPaneID(source.Layout, paneID)
-	}
-	source.removePane(paneID)
-	source.Layout = removePaneFromLayoutNode(source.Layout, paneID)
-	sourcePaneIDs := collectLayoutPaneIDs(source.Layout, nil)
-	source.ActivePaneID = firstExistingPaneID(nextActivePaneID, sourcePaneIDs)
-	if source.ActivePaneID == "" && len(sourcePaneIDs) > 0 {
-		source.ActivePaneID = sourcePaneIDs[0]
-	}
+	source.detachPane(paneID)
 
 	tabIDNext := w.nextTabIDStringLocked()
 	tab := &terminalTab{
@@ -240,6 +241,33 @@ func (w *terminalWorkspace) movePaneToTabLocked(tabID, paneID string) error {
 	}
 	w.insertTabAfterSourceLocked(tab, source.ID)
 	w.setActiveTabLocked(tab.ID)
+	return nil
+}
+
+// applyAction holds the workspace lock through both membership changes. The terminal
+// itself stays in w.panes, including its PTY, history and attached streams.
+func (w *terminalWorkspace) movePaneToExistingTabLocked(tabID, paneID, targetTabID string) error {
+	source := w.findTabLocked(tabID)
+	target := w.findTabLocked(targetTabID)
+	if source == nil || target == nil {
+		return errors.New("tab not found")
+	}
+	if source == target {
+		return errors.New("pane is already in the target tab")
+	}
+	if !source.hasPane(paneID) {
+		return errors.New("pane not found in source tab")
+	}
+	if !splitLayoutNode(target.Layout, target.ActivePaneID, "vertical", paneID) {
+		return errors.New("target tab has no active pane to split")
+	}
+	target.PaneIDs = append(target.PaneIDs, paneID)
+	target.ActivePaneID = paneID
+	source.detachPane(paneID)
+	w.setActiveTabLocked(target.ID)
+	if len(source.PaneIDs) == 0 {
+		return w.closeTabLocked(source.ID)
+	}
 	return nil
 }
 

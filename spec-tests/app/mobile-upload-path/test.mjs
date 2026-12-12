@@ -20,8 +20,9 @@ export async function run({ states, eventLog, assertNoFatalErrors }) {
     const start = await sentMessageCount(state);
     await state.page.locator("#attachmentToggle").click();
     await state.page.locator("#attachmentBackdrop").waitFor({ state: "visible" });
-    const chooserPromise = state.page.waitForEvent("filechooser");
     await state.page.locator("#attachmentFile").click();
+    const chooserPromise = state.page.waitForEvent("filechooser");
+    await state.page.locator("#attachmentUploadBrowse").click();
     const chooser = await chooserPromise;
     const successHint = state.page.waitForFunction(() => {
       const panel = document.querySelector(".attachment-upload-panel[data-status='success']");

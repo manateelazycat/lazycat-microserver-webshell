@@ -1,5 +1,4 @@
 export function createAppearanceLifecycle({
-  windowObject = globalThis.window,
   elements = {},
   handlers = {},
 } = {}) {
@@ -38,16 +37,6 @@ export function createAppearanceLifecycle({
       listen(elements.pickerBackdrop, "touchcancel", handlers.onTouchEnd, { passive: true });
       listen(elements.pickerList, "click", handlers.onSelectTheme);
       listen(elements.settingsThemeList, "click", handlers.onSelectTheme);
-      listen(elements.settingsThemePanel, "scroll", handlers.onSettingsScroll, { passive: true });
-      listen(elements.settingsThemeList, "scroll", handlers.onSettingsScroll, { passive: true });
-      listen(elements.pickerList, "scroll", handlers.onPickerScroll, { passive: true });
-      listen(elements.pickerScrollbarSensor, "pointerenter", handlers.onScrollbarPointerEnter);
-      listen(elements.pickerScrollbarSensor, "pointerleave", handlers.onScrollbarPointerLeave);
-      listen(elements.pickerScrollbarTrack, "pointerdown", handlers.onScrollbarTrackPointerDown);
-      listen(elements.pickerScrollbarThumb, "pointerdown", handlers.onScrollbarThumbPointerDown);
-      listen(windowObject, "pointermove", handlers.onScrollbarPointerMove, { passive: false });
-      listen(windowObject, "pointerup", handlers.onScrollbarPointerUp);
-      listen(windowObject, "pointercancel", handlers.onScrollbarPointerUp);
     },
   };
 }

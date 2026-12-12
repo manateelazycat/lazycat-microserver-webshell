@@ -53,6 +53,7 @@ export function createSettingsLifecycle({
       listen(elements.fontSizeInput, "input", handlers.onFontSizeInput);
       listen(elements.fontSizeInput, "change", handlers.onFontSizeChange);
       listen(elements.fontSizeResetButton, "click", handlers.onFontSizeReset);
+      listen(elements.horizontalPaddingInput, "change", handlers.onHorizontalPaddingChange);
       listen(elements.cursorStyleSelect, "change", handlers.onCursorStyleChange);
       listen(elements.smoothCursorToggle, "change", handlers.onSmoothCursorChange);
       listen(elements.lineHeightInput, "input", handlers.onLineHeightInput);
@@ -80,6 +81,9 @@ export function createSettingsLifecycle({
       listen(documentObject, "pointercancel", handlers.onMobileShortcutPointerCancel);
       listen(documentObject, "click", handlers.onMobileShortcutClickCapture, true);
       listen(windowObject, "blur", handlers.onMobileShortcutBlur);
+      listen(elements.desktopPresetSelect, "change", handlers.onDesktopPresetChange);
+      listen(elements.desktopPresetAddButton, "click", handlers.onDesktopPresetAdd);
+      listen(elements.desktopPresetDeleteButton, "click", handlers.onDesktopPresetDelete);
       listen(elements.desktopShortcutAddButton, "click", handlers.onDesktopShortcutAdd);
       listen(elements.desktopShortcutResetButton, "click", handlers.onDesktopShortcutReset);
       listen(elements.desktopShortcutList, "click", handlers.onDesktopShortcutListClick);

@@ -75,6 +75,11 @@ export function createTerminalResizeController({
 } = {}) {
   let disposed = false;
   const ownedSessions = new Set();
+  // A gesture, tab selection or mobile mount can request authority. A matching
+  // server ACK grants the connection permission to update the PTY size.
+  const resizeAuthority = new WeakMap();
+  const replayedSizeEpoch = new WeakSet();
+  let pendingTabResize = null;
   const failedSessions = new WeakSet();
   const recoveringGeometry = new WeakSet();
   const pendingLiveIntents = new WeakSet();
@@ -149,6 +154,19 @@ export function createTerminalResizeController({
   const dimensionsEqual = (session, dimensions) => terminalDimensionsEqual(session, dimensions, getPixelSize);
   const isMeasurable = (session) => terminalPaneIsMeasurable(session, isHostElement);
   const isVisible = (session) => session?.tabId === getActiveTabId() && isMeasurable(session);
+  const measureFitTarget = (session) => {
+    const dimensions = session.fitAddon?.proposeDimensions?.();
+    if (!dimensions || dimensions.cols <= 0 || dimensions.rows <= 0) return null;
+    const cols = Math.max(1, Math.floor(Number(dimensions.cols) || 0));
+    const rows = Math.max(1, Math.floor(Number(dimensions.rows) || 0));
+    const canvas = session.term?.renderer?.canvasSize?.(cols, rows);
+    return {
+      cols,
+      rows,
+      pixelWidth: Math.max(0, Math.floor(Number(canvas?.pixelWidth) || 0)),
+      pixelHeight: Math.max(0, Math.floor(Number(canvas?.pixelHeight) || 0)),
+    };
+  };
   const canvasMatchesExpectedSize = (session, dimensions = size(session)) => (
     terminalCanvasMatchesExpectedSize(session, dimensions, { getPixelSize, isCanvasElement })
   );
@@ -507,7 +525,7 @@ export function createTerminalResizeController({
     }
     if (!session.resizeAckPending) {
       session.sizeClaimRequired = !dimensionsEqual(session, { cols: session.serverCols, rows: session.serverRows });
-      if (target.claim && !session.sizeClaimRequired) session.sizeClaimed = true;
+      if (target.claim && resizeAuthority.has(session) && !session.sizeClaimRequired) session.sizeClaimed = true;
     }
     resetHostViewport(session, { clean: true });
     positionInput(session);
@@ -624,6 +642,7 @@ export function createTerminalResizeController({
         return;
       }
       if (!isVisible(session)) {
+        if (!resizeAuthority.get(session)?.grantEpoch) resizeAuthority.delete(session);
         clearPendingSizeClaim(session);
         presentation()?.cancelHold(session, { restoreReady: session.hasPresentedFrame === true });
         return;
@@ -643,29 +662,10 @@ export function createTerminalResizeController({
     if (nextConnectionEpoch <= 0 || Number(session.resizeConnectionEpoch || 0) === nextConnectionEpoch) {
       return false;
     }
-    const requestTarget = session.resizeAckPending && Number(session.requestedCols || 0) > 0
-      ? {
-        cols: session.requestedCols,
-        rows: session.requestedRows,
-        pixelWidth: session.requestedPixelWidth,
-        pixelHeight: session.requestedPixelHeight,
-        claim: session.requestedResizeClaim === true,
-      }
-      : null;
-    const preserveVisibleIntent = isVisible(session);
-    const hadClaimIntent = session.pendingSizeClaim === true
-      || session.requestedResizeClaim === true
-      || session.pendingResizeTarget?.claim === true;
-    const wasSizeClaimed = session.sizeClaimed === true;
-    const latestTarget = preserveVisibleIntent
-      ? (session.pendingResizeTarget || requestTarget)
-      : null;
-    const pendingClaim = preserveVisibleIntent && (
-      hadClaimIntent
-      || latestTarget?.claim === true
-      || wasSizeClaimed
-    );
-    const pendingClaimOptions = session.pendingSizeClaimOptions || {};
+    const authority = resizeAuthority.get(session);
+    const pendingClick = authority?.waitingForConnection === true;
+    if (pendingClick) authority.waitingForConnection = false;
+    else resizeAuthority.delete(session);
     const previousConnectionEpoch = Number(session.resizeConnectionEpoch || 0);
     const retiredResizeEpoch = normalizeTerminalResizeEpoch(session.requestedResizeEpoch);
 
@@ -693,23 +693,15 @@ export function createTerminalResizeController({
     session.resizeController = new TerminalResizeController();
     session.resizeConnectionEpoch = nextConnectionEpoch;
     session.resizeConnectionTransitionPending = true;
-    if (pendingClaim) {
-      session.pendingResizeTarget = null;
-      queuePendingSizeClaim(session, pendingClaimOptions);
-    } else {
-      clearPendingSizeClaim(session);
-      session.sizeClaimRequired = session.sizeClaimRequired === true || hadClaimIntent || wasSizeClaimed;
-      session.pendingResizeTarget = latestTarget ? { ...latestTarget, claim: false } : null;
-    }
+    session.pendingResizeTarget = null;
+    clearPendingSizeClaim(session);
+    session.sizeClaimRequired = true;
+    if (pendingClick) queuePendingSizeClaim(session);
     recordEvent(session, "resize_connection_transition", {
       previousConnectionEpoch,
       connectionEpoch: nextConnectionEpoch,
       retiredResizeEpoch,
-      pendingClaim,
-      pendingTarget: session.pendingResizeTarget ? {
-        cols: session.pendingResizeTarget.cols,
-        rows: session.pendingResizeTarget.rows,
-      } : null,
+      pendingClaim: pendingClick,
     });
     return true;
   };
@@ -720,6 +712,10 @@ export function createTerminalResizeController({
       trace(session, "send_size_skip", { reason: "socket_unavailable" });
       return false;
     }
+    const authority = resizeAuthority.get(session);
+    if (!authority || authority.waitingForConnection || session.resizeConnectionTransitionPending) return false;
+    const takeover = !authority.grantEpoch;
+    const ownerEpoch = authority.grantEpoch || authority.baseEpoch;
     const currentSize = size(session);
     const cols = Math.max(0, Math.floor(Number(dimensions?.cols) || currentSize.cols));
     const rows = Math.max(0, Math.floor(Number(dimensions?.rows) || currentSize.rows));
@@ -758,6 +754,9 @@ export function createTerminalResizeController({
           claim: pendingClaim,
           inFlightEpoch: String(session.requestedResizeEpoch || ""),
         });
+      } else {
+        // The drag may return to the in-flight size. Drop the now-obsolete intermediate target.
+        session.pendingResizeTarget = null;
       }
       trace(session, "send_size_skip", {
         reason: targetMatches ? "pending_target_same" : "pending_target_queued",
@@ -796,8 +795,7 @@ export function createTerminalResizeController({
       && !session.resizeOutputSettleActive
       && localGeometryMatches
       && !session.sizeClaimRequired;
-    const claimAlreadySatisfied = !claim
-      || (session.sizeClaimed === true && !session.sizeClaimRequired);
+    const claimAlreadySatisfied = !takeover;
     // forceSizeSync is used by RAF/timeout retries. Once the same request has
     // been acknowledged (or a legacy connection has accepted the local
     // geometry), another identical control frame cannot change the result and
@@ -842,7 +840,7 @@ export function createTerminalResizeController({
     session.requestedPixelWidth = pixelWidth;
     session.requestedPixelHeight = pixelHeight;
     session.resizeAckPending = resizeEpochSupported;
-    session.requestedResizeClaim = claim;
+    session.requestedResizeClaim = takeover;
     session.resizeController = session.resizeController || new TerminalResizeController();
     if (resizeEpochSupported) {
       session.resizeController.request({
@@ -860,7 +858,8 @@ export function createTerminalResizeController({
         rows,
         pixel_width: pixelWidth,
         pixel_height: pixelHeight,
-        ...(claim ? { claim: true } : {}),
+        owner_epoch: ownerEpoch,
+        ...(takeover ? { claim: true } : {}),
         ...(resizeEpochSupported ? { resize_epoch: resizeEpoch } : {}),
       });
       if (sent === false) {
@@ -878,7 +877,8 @@ export function createTerminalResizeController({
     session.lastSentPixelWidth = pixelWidth;
     session.lastSentPixelHeight = pixelHeight;
     session.lastSentConnectionEpoch = Number(session.connectionEpoch || 0);
-    if (claim) {
+    if (takeover) {
+      if (!resizeEpochSupported) authority.grantEpoch = ownerEpoch;
       session.sizeClaimed = true;
       session.lastSizeClaimAt = now();
       clearPendingSizeClaim(session);
@@ -887,7 +887,7 @@ export function createTerminalResizeController({
       requestedResizeEpoch: resizeEpoch,
       cols,
       rows,
-      claim,
+      claim: takeover,
       ...visualDetails(session, target),
     });
     trace(session, "send_size_sent", {
@@ -911,7 +911,8 @@ export function createTerminalResizeController({
     const rows = Math.max(0, Math.floor(Number(session.requestedRows) || 0));
     const pixelWidth = Math.max(0, Math.floor(Number(session.requestedPixelWidth) || 0));
     const pixelHeight = Math.max(0, Math.floor(Number(session.requestedPixelHeight) || 0));
-    if (!resizeEpoch || cols <= 0 || rows <= 0) {
+    const authority = resizeAuthority.get(session);
+    if (!authority || !resizeEpoch || cols <= 0 || rows <= 0) {
       return false;
     }
     try {
@@ -921,6 +922,7 @@ export function createTerminalResizeController({
         rows,
         pixel_width: pixelWidth,
         pixel_height: pixelHeight,
+        owner_epoch: authority.grantEpoch || authority.baseEpoch,
         ...(session.requestedResizeClaim === true ? { claim: true } : {}),
         resize_epoch: resizeEpoch,
       });
@@ -959,6 +961,16 @@ export function createTerminalResizeController({
     return sent;
   };
 
+  const relinquishSize = (session) => {
+    resizeAuthority.delete(session);
+    session.sizeClaimed = false;
+    session.sizeClaimRequired = true;
+    session.pendingResizeTarget = null;
+    clearPendingSizeClaim(session);
+    if (session.resizeFenceTarget) session.resizeFenceTarget.claim = false;
+    if (liveGeometrySessions.has(session)) finishLiveGeometry(session, "size_owner_changed");
+  };
+
   const handleOwnerReleased = (session, message) => {
     if (disposed || !session || session.closed) {
       return false;
@@ -978,9 +990,8 @@ export function createTerminalResizeController({
     session.serverRows = Math.max(0, Math.floor(Number(message?.rows) || 0));
     session.serverPixelWidth = Math.max(0, Math.floor(Number(message?.pixel_width) || 0));
     session.serverPixelHeight = Math.max(0, Math.floor(Number(message?.pixel_height) || 0));
-    session.sizeClaimRequired = true;
-    session.sizeClaimed = false;
-    session.requestedResizeClaim = false;
+    // A release can have the same epoch as the click's base while our takeover is in flight.
+    if (resizeAuthority.get(session)?.grantEpoch || !session.resizeAckPending) relinquishSize(session);
     recordEvent(session, "resize_owner_released", {
       appliedResizeEpoch: epoch,
       ...visualDetails(session),
@@ -1046,6 +1057,12 @@ export function createTerminalResizeController({
     if (duplicateAppliedAck) {
       recordEvent(session, "resize_ack_duplicate", staleDetails());
       return true;
+    }
+    const ownAck = session.resizeAckPending === true && requestedEpoch === epoch;
+    if (ownAck && session.requestedResizeClaim && resizeAuthority.has(session)) {
+      resizeAuthority.get(session).grantEpoch = epoch;
+    } else if (!ownAck && (!requestedEpoch || BigInt(epoch) > BigInt(requestedEpoch))) {
+      relinquishSize(session);
     }
     if (session.resizeAckPending === true) {
       const resizeController = session.resizeController || (session.resizeController = new TerminalResizeController());
@@ -1241,9 +1258,8 @@ export function createTerminalResizeController({
       return false;
     }
     session.resizeAckPending = false;
-    session.sizeClaimed = false;
+    relinquishSize(session);
     session.requestedResizeClaim = false;
-    session.sizeClaimRequired = true;
     if (String(message?.reason || "").trim() === "resize_owner_active") {
       const appliedEpoch = normalizeTerminalResizeEpoch(message?.applied_epoch);
       if (appliedEpoch) {
@@ -1395,8 +1411,31 @@ export function createTerminalResizeController({
     if (!shouldSettlePresentation && session.resizePresentationHold) {
       return failedTerminalFit(isMeasurable(session));
     }
-    if (session.term?.wasmTerm?.isRemote && isReplayCommitted(session)
-      && !shouldClaimSize && !session.sizeClaimed) {
+    const selection = pendingTabResize?.tab === getCurrentTab() ? pendingTabResize : null;
+    const selectionEpoch = selection?.panes.get(session);
+    const appliedEpoch = normalizeTerminalResizeEpoch(session.appliedResizeEpoch) || "0";
+    const selectionIsStale = selectionEpoch != null && selectionEpoch !== appliedEpoch;
+    if (selectionIsStale) selection.panes.delete(session);
+    const selectionReady = selectionEpoch !== undefined && !selectionIsStale
+      && isVisible(session)
+      && !session.resizeConnectionTransitionPending
+      && isSocketOpen(session)
+      && isReplayCommitted(session);
+    const selectionTarget = selectionReady ? measureFitTarget(session) : null;
+    if (selectionReady && !selectionTarget) return failedTerminalFit(isMeasurable(session));
+    const resizeForSelection = selectionReady && (
+      !selection.resizeForMount || !terminalResizeTargetsMatch(selectionTarget, {
+        cols: session.serverCols,
+        rows: session.serverRows,
+        pixelWidth: session.serverPixelWidth,
+        pixelHeight: session.serverPixelHeight,
+      })
+    );
+    if (selectionReady) {
+      selection.panes.delete(session);
+      if (!selection.panes.size) pendingTabResize = null;
+    }
+    if (!resizeForSelection && !resizeAuthority.has(session) && session.term?.wasmTerm?.isRemote && isReplayCommitted(session)) {
       // A follower's DOM viewport can differ from the shared PTY. Display the
       // authoritative grid; only user intent may request a different grid.
       if (session.resizeFenceActive || session.resizeAckPending || session.resizeOutputSettleActive) {
@@ -1404,6 +1443,7 @@ export function createTerminalResizeController({
       }
       const finishFollowerFit = () => {
         session.activationFitPending = false;
+        syncViewportPan(session);
         presentation()?.ensure(session, { reason: "server_geometry_follow", forceHistory: true });
         return { ok: true, measurable: isMeasurable(session), ...size(session), sizeChanged: false, canvasChanged: false };
       };
@@ -1414,25 +1454,19 @@ export function createTerminalResizeController({
       return finishFollowerFit();
     }
     return measureTask("resize/fit", () => {
-      const dimensions = session.fitAddon?.proposeDimensions?.();
-      if (!dimensions || dimensions.cols <= 0 || dimensions.rows <= 0) {
+      const targetDimensions = selectionTarget || measureFitTarget(session);
+      if (!targetDimensions) {
         return failedTerminalFit(isMeasurable(session));
       }
-      const fittedDimensions = {
-        cols: Math.max(1, Math.floor(Number(dimensions.cols) || 0)),
-        rows: Math.max(1, Math.floor(Number(dimensions.rows) || 0)),
-      };
+      if (resizeForSelection) {
+        beginSizeClaim(session);
+        shouldClaimSize = true;
+      }
+      const fittedDimensions = { cols: targetDimensions.cols, rows: targetDimensions.rows };
       const sizeBefore = size(session);
       const canvasBefore = terminalCanvasSize(session);
       const canvasNeedsResize = !canvasMatchesExpectedSize(session, fittedDimensions);
       const dimensionsWillChange = !dimensionsEqual(session, fittedDimensions) || canvasNeedsResize;
-      const targetCanvas = session.term?.renderer?.canvasSize?.(fittedDimensions.cols, fittedDimensions.rows);
-      const targetDimensions = {
-        cols: fittedDimensions.cols,
-        rows: fittedDimensions.rows,
-        pixelWidth: Math.max(0, Math.floor(Number(targetCanvas?.pixelWidth) || 0)),
-        pixelHeight: Math.max(0, Math.floor(Number(targetCanvas?.pixelHeight) || 0)),
-      };
       // The ACK's old-grid boundary must finish before a later DOM fit can
       // replace it. Keep the new intent and resume after the native commit.
       if (session.resizeFenceAckReceived) {
@@ -1987,6 +2021,7 @@ export function createTerminalResizeController({
       disposed
       || !session
       || session.closed
+      || !resizeAuthority.has(session)
       || sourceSessions.has(session)
       || failedSessions.has(session)
       || !session.hasPresentedFrame
@@ -2046,12 +2081,16 @@ export function createTerminalResizeController({
     "metrics_live_geometry_end",
   );
 
-  const beginTabInteractiveResize = (tab) => {
+  const beginTabInteractiveResize = (tab, { dividerPaneIDs } = {}) => {
     if (disposed || !tab?.panes) {
       return false;
     }
     let started = false;
-    for (const session of tab.panes.values()) {
+    for (const [paneID, session] of tab.panes) {
+      if (dividerPaneIDs) {
+        if (!dividerPaneIDs.has(paneID) || session.closed || session.exitExpected || !isVisible(session)) continue;
+        beginSizeClaim(session);
+      }
       started = beginLiveGeometryForSource(
         session,
         interactiveResizeSessions,
@@ -2061,13 +2100,13 @@ export function createTerminalResizeController({
     return started;
   };
 
-  const updateTabInteractiveResize = (tab) => {
+  const updateTabInteractiveResize = (tab, { paneIDs } = {}) => {
     if (disposed || !tab?.panes) {
       return false;
     }
     let updated = false;
-    for (const session of tab.panes.values()) {
-      if (!interactiveResizeSessions.has(session)) {
+    for (const [paneID, session] of tab.panes) {
+      if ((paneIDs && !paneIDs.has(paneID)) || !interactiveResizeSessions.has(session)) {
         continue;
       }
       const result = resizePaneLiveGeometry(session);
@@ -2076,17 +2115,23 @@ export function createTerminalResizeController({
     return updated;
   };
 
-  const endTabInteractiveResize = (tab) => {
+  const endTabInteractiveResize = (tab, { dividerPaneIDs } = {}) => {
     if (!tab?.panes) {
       return false;
     }
     let ended = false;
-    for (const session of tab.panes.values()) {
-      ended = endLiveGeometryForSource(
+    for (const [paneID, session] of tab.panes) {
+      if (dividerPaneIDs && !dividerPaneIDs.has(paneID)) continue;
+      const endedLiveResize = endLiveGeometryForSource(
         session,
         interactiveResizeSessions,
         "interactive_resize_end",
-      ) || ended;
+      );
+      ended = endedLiveResize || ended;
+      if (!endedLiveResize && dividerPaneIDs && isVisible(session)) {
+        // A pane may still be replaying or waiting for its first frame at release.
+        claimForCurrentDevice(session);
+      }
     }
     return ended;
   };
@@ -2112,7 +2157,12 @@ export function createTerminalResizeController({
     return true;
   };
 
+  const cancelSelectionResize = (tab) => {
+    if (pendingTabResize?.tab === tab) pendingTabResize = null;
+  };
+
   const cancelTab = (tab) => {
+    cancelSelectionResize(tab);
     const timer = windowLiveResizeTimers.get(tab);
     if (timer) {
       windowObject.clearTimeout(timer);
@@ -2132,15 +2182,28 @@ export function createTerminalResizeController({
     return true;
   };
 
-  const scheduleVisibleTab = (tab, { immediate = false } = {}) => {
+  const scheduleVisibleTab = (tab, { immediate = false, resizeForSelection = false, resizeForMount = false } = {}) => {
     if (disposed || !tab) {
       return false;
     }
+    if ((resizeForSelection || resizeForMount) && tab === getCurrentTab()) {
+      pendingTabResize = {
+        tab,
+        resizeForMount,
+        panes: new Map([...tab.panes.values()].filter(session => !session.closed && !session.exitExpected).map(session => [
+          session,
+          replayedSizeEpoch.has(session) ? normalizeTerminalResizeEpoch(session.appliedResizeEpoch) || "0" : null,
+        ])),
+      };
+    }
     return lifecycle.scheduleTabFrame(tab, () => {
+      if (tab !== getCurrentTab()) return;
+      if (pendingTabResize?.tab !== tab) pendingTabResize = null;
       for (const session of tab.panes.values()) {
+        const selectedForResize = pendingTabResize?.panes.has(session) === true;
         if (presentation()?.stateIsCurrent(session) && !session.activationFitPending) {
           connectPendingSession(session);
-          continue;
+          if (!selectedForResize) continue;
         }
         const presentationCurrent = presentation()?.isCurrent(session) === true;
         schedulePane(session, {
@@ -2192,7 +2255,8 @@ export function createTerminalResizeController({
     if (disposed || !session || session.closed || session.exitExpected) {
       return false;
     }
-    if (!isSocketOpen(session) || nativeGeometry.isPending(session) || session.resizeFenceAckReceived
+    if (!resizeAuthority.has(session)) return false;
+    if (!isSocketOpen(session) || session.resizeConnectionTransitionPending || nativeGeometry.isPending(session) || session.resizeFenceAckReceived
       || (session.replayGeometryLocked && !isReplayCommitted(session))) {
       return queuePendingSizeClaim(session, options);
     }
@@ -2231,21 +2295,25 @@ export function createTerminalResizeController({
     return fit.claimSent === true;
   };
 
-  const claimTabForCurrentDevice = (tab, options = {}) => {
-    if (disposed || !tab) {
-      return false;
+  const beginSizeClaim = (session) => {
+    const waitingForConnection = !isSocketOpen(session);
+    if (waitingForConnection || !resizeAuthority.has(session)) {
+      resizeAuthority.set(session, {
+        baseEpoch: normalizeTerminalResizeEpoch(session.appliedResizeEpoch) || "0",
+        grantEpoch: "",
+        waitingForConnection,
+      });
+      session.sizeClaimRequired = true;
     }
-    syncTabMobilePixelScroll(tab);
-    let handled = false;
-    for (const session of tab.panes.values()) {
-      handled = claimForCurrentDevice(session, options) || handled;
-    }
-    return handled;
   };
 
-  const claimActiveTabForCurrentDevice = (options = {}) => (
-    claimTabForCurrentDevice(getCurrentTab(), options)
-  );
+  const claimFromTerminalGesture = (session, event) => {
+    if (disposed || !session || session.closed || session.exitExpected || event?.isTrusted !== true
+      || (event.type !== "click" && event.type !== "touchend")
+      || !session.terminalHost?.contains(event.target)) return false;
+    beginSizeClaim(session);
+    return claimForCurrentDevice(session);
+  };
 
   const resizeTabForCurrentDevice = (tab, options = {}) => {
     if (disposed || !tab) {
@@ -2313,18 +2381,18 @@ export function createTerminalResizeController({
       session.resizeAckPending = false;
     }
     const replayResizeEpoch = normalizeTerminalResizeEpoch(message?.resize_epoch);
-    if (replayResizeEpoch && !session.resizeAckPending) {
+    replayedSizeEpoch.add(session);
+    if (pendingTabResize?.panes.get(session) === null) {
+      pendingTabResize.panes.set(session, replayResizeEpoch || "0");
+    }
+    if ((replayResizeEpoch || session.resizeConnectionTransitionPending) && !session.resizeAckPending) {
       session.appliedResizeEpoch = replayResizeEpoch;
       session.serverCols = Math.max(0, Math.floor(Number(message?.cols) || 0));
       session.serverRows = Math.max(0, Math.floor(Number(message?.rows) || 0));
       session.serverPixelWidth = Math.max(0, Math.floor(Number(message?.pixel_width) || 0));
       session.serverPixelHeight = Math.max(0, Math.floor(Number(message?.pixel_height) || 0));
       if (session.resizeConnectionTransitionPending) {
-        const previousRequestedEpoch = normalizeTerminalResizeEpoch(session.requestedResizeEpoch);
-        session.requestedResizeEpoch = previousRequestedEpoch
-          && BigInt(previousRequestedEpoch) > BigInt(replayResizeEpoch)
-          ? previousRequestedEpoch
-          : replayResizeEpoch;
+        session.requestedResizeEpoch = replayResizeEpoch;
         session.requestedCols = session.serverCols;
         session.requestedRows = session.serverRows;
         session.requestedPixelWidth = session.serverPixelWidth;
@@ -2374,6 +2442,7 @@ export function createTerminalResizeController({
 
   const finishExited = (session) => {
     if (disposed || !session || session.closed) return false;
+    relinquishSize(session);
     lifecycle.cancel(session);
     pendingNativeOptions.delete(session);
     clearPendingSizeClaim(session);
@@ -2442,10 +2511,7 @@ export function createTerminalResizeController({
   // successful ACK. The next attach owns replay geometry and the latest claim.
   const retireForRecovery = (session) => {
     if (disposed || !session || session.closed) return false;
-    const claim = session.pendingSizeClaim || session.requestedResizeClaim || session.sizeClaimed
-      || session.pendingResizeTarget?.claim;
-    const claimOptions = session.pendingSizeClaimOptions || {};
-    const target = session.pendingResizeTarget;
+    relinquishSize(session);
     cancelPane(session);
     recoveringGeometry.add(session);
     failedSessions.delete(session);
@@ -2453,8 +2519,7 @@ export function createTerminalResizeController({
     session.requestedResizeClaim = false;
     session.replayGeometryPending = false;
     session.replayGeometryLocked = false;
-    session.pendingResizeTarget = target;
-    if (claim && isVisible(session)) queuePendingSizeClaim(session, claimOptions);
+    session.pendingResizeTarget = null;
     return true;
   };
 
@@ -2494,10 +2559,7 @@ export function createTerminalResizeController({
     canvasMatchesExpectedSize,
     sendSize,
     resendPendingSize,
-    claimSize,
-    claimForCurrentDevice,
-    claimTabForCurrentDevice,
-    claimActiveTabForCurrentDevice,
+    claimFromTerminalGesture,
     reassertSize,
     reassertSizeForMouse,
     resizePane,
@@ -2515,6 +2577,11 @@ export function createTerminalResizeController({
     scheduleTabLiveGeometry,
     scheduleTab,
     scheduleVisibleTab,
+    resumeSelectionResize(session) {
+      if (pendingTabResize?.tab === getCurrentTab() && pendingTabResize?.panes.has(session)) {
+        schedulePane(session, {}, { immediate: true });
+      }
+    },
     scheduleActiveTabWindowResize,
     resizeTabForCurrentDevice,
     resizeActiveTabForCurrentDevice,
@@ -2542,6 +2609,7 @@ export function createTerminalResizeController({
         ? scheduleOutputSettle(session, { reason: "output_received" })
         : false;
     },
+    cancelSelectionResize,
     cancelTab,
     disposeSession(session) {
       nativeGeometry.cancel(session);

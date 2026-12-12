@@ -1,3 +1,5 @@
+import { setSelectValue } from "../ui/select_controller.js";
+
 export function createServiceForwardingView({
   documentObject = globalThis.document,
   EventCtor = globalThis.Event,
@@ -11,6 +13,7 @@ export function createServiceForwardingView({
     editorScrim: byID("serviceForwardEditorScrim"),
     form: byID("serviceForwardForm"),
     formTitle: byID("serviceForwardFormTitle"),
+    hostHeaderInput: byID("serviceForwardHostHeaderInput"),
     hostInput: byID("serviceForwardHostInput"),
     iconInput: byID("serviceForwardIconInput"),
     list: byID("serviceForwardList"),
@@ -40,6 +43,7 @@ export function createServiceForwardingView({
     elements.portStepUp,
     elements.portStepDown,
     elements.pathInput,
+    elements.hostHeaderInput,
     elements.titleInput,
     elements.subdomainInput,
     elements.iconInput,
@@ -60,7 +64,7 @@ export function createServiceForwardingView({
     isEditorOpen() {
       return Boolean(elements.editor && !elements.editor.hidden);
     },
-    openEditor({ editing = false, upstream = {}, title = "", subdomain = "", skipAuth = false, physicalTarget = false } = {}) {
+    openEditor({ editing = false, upstream = {}, title = "", subdomain = "", forwardHost = true, skipAuth = false, physicalTarget = false } = {}) {
       if (elements.editor) {
         elements.editor.hidden = false;
       }
@@ -70,7 +74,7 @@ export function createServiceForwardingView({
       if (elements.formTitle) {
         elements.formTitle.textContent = editing ? "编辑服务" : "添加服务";
       }
-      setValue(elements.protocolInput, upstream.protocol === "https" ? "https" : "http");
+      setSelectValue(elements.protocolInput, upstream.protocol === "https" ? "https" : "http");
       setValue(elements.hostInput, upstream.host || "127.0.0.1");
       if (elements.hostInput) {
         elements.hostInput.title = physicalTarget ? "目标地址由物理机访问，可填写主机名、局域网或公网 IP" : "";
@@ -81,6 +85,9 @@ export function createServiceForwardingView({
       setValue(elements.titleInput, title);
       setValue(elements.subdomainInput, subdomain);
       setValue(elements.iconInput, "");
+      if (elements.hostHeaderInput) {
+        elements.hostHeaderInput.checked = !forwardHost;
+      }
       if (elements.skipAuthInput) {
         elements.skipAuthInput.checked = skipAuth === true;
       }
@@ -97,6 +104,7 @@ export function createServiceForwardingView({
         title: elements.titleInput?.value,
         subdomain: elements.subdomainInput?.value,
         iconFile: elements.iconInput?.files?.[0] || null,
+        forwardHost: elements.hostHeaderInput?.checked === false,
         skipAuth: elements.skipAuthInput?.checked === true,
       };
     },
@@ -178,13 +186,16 @@ export function createServiceForwardingView({
       if (elements.formTitle) {
         elements.formTitle.textContent = "添加服务";
       }
-      setValue(elements.protocolInput, "http");
+      setSelectValue(elements.protocolInput, "http");
       setValue(elements.hostInput, "127.0.0.1");
       setValue(elements.portInput, "");
       setValue(elements.pathInput, "");
       setValue(elements.titleInput, "");
       setValue(elements.subdomainInput, "");
       setValue(elements.iconInput, "");
+      if (elements.hostHeaderInput) {
+        elements.hostHeaderInput.checked = false;
+      }
       if (elements.skipAuthInput) {
         elements.skipAuthInput.checked = false;
       }

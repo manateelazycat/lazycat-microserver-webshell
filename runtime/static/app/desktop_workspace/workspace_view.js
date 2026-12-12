@@ -1,6 +1,7 @@
 import { desktopSessionActivity } from "./session_presentation.js";
 import { createDesktopSessionLabels } from "./session_label.js";
 import { createDesktopSidebarRevealController } from "./sidebar_reveal_controller.js";
+import { createOverlayScrollbar } from "../../ui/overlay_scrollbar.js";
 
 export const desktopIcon = (documentObject, name) => {
   const paths = {
@@ -59,9 +60,15 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
   sidebar.hidden = true;
   const toolbar = documentObject.createElement("div");
   toolbar.className = "desktop-workspace-toolbar";
+  const listRegion = documentObject.createElement("div");
+  listRegion.className = "desktop-workspace-list-region";
   const list = documentObject.createElement("nav");
-  list.className = "desktop-workspace-list";
+  list.className = "desktop-workspace-list overlay-scroll-viewport";
   list.setAttribute("aria-label", "实例和终端会话");
+  const listContent = documentObject.createElement("div");
+  list.append(listContent);
+  const scrollbar = createOverlayScrollbar({ documentObject, windowObject, viewport: list, content: listContent });
+  listRegion.append(list, scrollbar.track);
   const footer = documentObject.createElement("div");
   footer.className = "desktop-workspace-footer";
   const iconButton = (name, label, action) => {
@@ -85,7 +92,7 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
   resizeHandle.setAttribute("aria-label", "调整侧栏宽度");
   resizeHandle.setAttribute("aria-orientation", "vertical");
   resizeHandle.setAttribute("aria-controls", area.id);
-  sidebar.append(toolbar, list, footer, resizeHandle);
+  sidebar.append(toolbar, listRegion, footer, resizeHandle);
   const expand = iconButton("expand", "展开侧栏", "expand");
   expand.classList.add("desktop-workspace-expand");
   expand.setAttribute("aria-controls", sidebar.id);
@@ -136,6 +143,7 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
     areaAnimation?.cancel();
     if (!animate) sidebar.style.transition = "none";
     collapsed = value;
+    if (collapsed || !active) scrollbar.reset();
     documentObject.body.classList.toggle("desktop-workspace-collapsed", active && collapsed);
     sidebar.inert = collapsed;
     expand.hidden = !active || !collapsed;
@@ -184,7 +192,6 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
     wrapper.append(sessions);
     header.append(name, add, toggle);
     root.append(header, wrapper);
-    list.append(root);
     const section = { root, toggle, add, name, status, wrapper, sessions, message, rows: new Map() };
     sections.set(selector, section);
     return section;
@@ -270,7 +277,9 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
       }
       groups.forEach((group, index) => {
         const section = sections.get(group.selector) || createSection(group.selector);
-        if (list.children[index] !== section.root) list.insertBefore(section.root, list.children[index] || null);
+        if (listContent.children[index] !== section.root) {
+          listContent.insertBefore(section.root, listContent.children[index] || null);
+        }
         section.root.classList.toggle("is-active-instance", group.active);
         const isClosed = closedGroups.has(group.selector);
         section.root.classList.toggle("is-collapsed", isClosed);
@@ -313,6 +322,7 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
               entry.applicationIcon.dataset.source = activity.applicationIcon;
               entry.applicationIcon.style.maskImage = `url("${activity.applicationIcon}")`;
               entry.applicationIcon.style.webkitMaskImage = `url("${activity.applicationIcon}")`;
+              entry.applicationIcon.style.setProperty("--application-icon-size", `${activity.applicationIconSize}px`);
             }
             if (entry.application.firstChild !== entry.applicationIcon) entry.application.replaceChildren(entry.applicationIcon);
           } else if (entry.application.textContent !== activity.application || entry.application.firstChild === entry.applicationIcon) {
@@ -346,6 +356,7 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
       areaAnimation?.cancel();
       this.setActive(false);
       sidebarReveal.dispose();
+      scrollbar.dispose();
       sidebar.remove();
       revealRegion.remove();
       for (const { anchor } of relocations) anchor.remove();

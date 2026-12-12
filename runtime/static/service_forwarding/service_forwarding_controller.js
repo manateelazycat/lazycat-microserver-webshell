@@ -196,6 +196,7 @@ export function createServiceForwardingController({
       upstream: parsePublishedEntryUpstream(normalized?.upstream || ""),
       title,
       subdomain: normalized?.subdomain || normalizeServiceForwardSubdomain(title),
+      forwardHost: normalized?.forward_host ?? true,
       skipAuth: normalized?.skip_auth === true,
       physicalTarget: isClientServiceForwardingTarget(target.selector),
     });
@@ -245,9 +246,13 @@ export function createServiceForwardingController({
       if (payload.id && (!existingEntry || !serviceForwardEntryMatchesTarget(existingEntry, target.selector))) {
         throw new Error("无法编辑不属于当前实例的服务。");
       }
+      const upstreamSettings = { upstream: payload.upstream };
+      if (payload.forward_host || existingEntry?.forward_host) {
+        upstreamSettings.forward_host = payload.forward_host;
+      }
       const publishResult = payload.id
-        ? await api.update({ id: payload.id, upstream: payload.upstream })
-        : await api.create({ instance_name: target.selector, upstream: payload.upstream });
+        ? await api.update({ id: payload.id, ...upstreamSettings })
+        : await api.create({ instance_name: target.selector, ...upstreamSettings });
       const effectivePublishID = String(publishResult?.record?.id || payload.id || "").trim();
       if (!effectivePublishID) {
         throw new Error("服务转发创建失败。");

@@ -34,7 +34,7 @@
               <rect x="14" y="14" width="6" height="6" rx="1.5"></rect>
             </svg>
           </button>
-          <button class="attachment-toggle" id="attachmentToggle" type="button" aria-label="{{ $t('文件管理') }}" title="{{ $t('文件管理') }}">
+          <button class="attachment-toggle" id="attachmentToggle" type="button" aria-haspopup="dialog" aria-controls="attachmentPanel" aria-expanded="false" aria-label="{{ $t('文件管理') }}" title="{{ $t('文件管理') }}">
             <svg t="1779115711937" class="topbar-icon attachment-toggle-icon icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="18708" width="200" height="200" aria-hidden="true" focusable="false">
               <path d="M895.408 221.28l-769.136 239.12 217.888 178.16c-0.784 1.968-1.184 4.112-1.104 6.336l5.536 167.488c0.304 8.832 7.68 15.744 16.512 15.472 0.128 0 0.24-0.080 0.352-0.096 4.288 0 8.544-1.616 11.68-4.992l83.84-88.688 143.024 116.944 291.408-629.744zM785.936 288.816l-423.904 323.040-169.456-138.544 593.36-184.496zM379.312 773.6l-3.616-109.232 60.416 49.408-56.8 59.824zM387.504 632.688l436.048-332.304-231.248 499.76-204.8-167.456z" fill="#231F20" p-id="18709"></path>
             </svg>
@@ -186,7 +186,7 @@
         </div>
       </main>
     </div>
-      <div class="context-menu" id="contextMenu" hidden>
+      <div class="context-menu" id="contextMenu" role="menu" aria-label="{{ $t('终端菜单') }}" hidden>
       <div class="context-menu-group" data-context-group="edit">
         <button class="context-menu-btn" type="button" data-action="copy">{{ $t('复制') }}</button>
         <button class="context-menu-btn" type="button" data-action="paste">{{ $t('粘贴') }}</button>
@@ -209,6 +209,8 @@
       <div class="context-menu-group" data-context-group="pane">
         <button class="context-menu-btn" type="button" data-action="split-vertical">{{ $t('左右分屏') }}</button>
         <button class="context-menu-btn" type="button" data-action="split-horizontal">{{ $t('上下分屏') }}</button>
+        <button class="context-menu-btn" type="button" data-action="move-pane-direction" aria-haspopup="menu" aria-expanded="false">{{ $t('移动窗格') }}</button>
+        <button class="context-menu-btn" type="button" data-action="move-pane-target" aria-haspopup="menu" aria-expanded="false">{{ $t('移动窗格到指定会话') }}</button>
         <button class="context-menu-btn" type="button" data-action="move-pane-new-tab">{{ $t('移动窗格到新标签') }}</button>
       </div>
       <div class="context-menu-group" data-context-group="appearance">
@@ -219,6 +221,9 @@
         <button class="context-menu-btn danger" type="button" data-action="close-tab">{{ $t('关闭标签') }}</button>
       </div>
     </div>
+    <div class="context-menu context-menu-flyout" id="contextMenuFlyout" role="menu" hidden
+      data-up="{{ $t('向上移动窗格') }}" data-down="{{ $t('向下移动窗格') }}"
+      data-left="{{ $t('向左移动窗格') }}" data-right="{{ $t('向右移动窗格') }}"></div>
     <div class="modal" id="themePickerBackdrop" hidden>
       <div class="theme-picker-panel" id="themePickerPanel" role="dialog" aria-modal="true" aria-label="{{ $t('切换主题') }}">
         <div class="theme-picker-header">
@@ -228,11 +233,8 @@
           <h2>{{ $t('切换主题') }}</h2>
         </div>
         <div class="theme-picker-scroll-frame">
-          <div class="theme-picker-list" id="themePickerList" role="listbox" aria-label="{{ $t('终端主题') }}"></div>
-          <div class="theme-picker-scrollbar-sensor" id="themePickerScrollbarSensor" aria-hidden="true">
-            <div class="theme-picker-scrollbar-track" id="themePickerScrollbarTrack">
-              <div class="theme-picker-scrollbar-thumb" id="themePickerScrollbarThumb"></div>
-            </div>
+          <div class="theme-picker-viewport overlay-scroll-viewport" id="themePickerViewport">
+            <div class="theme-picker-list" id="themePickerList" role="listbox" aria-label="{{ $t('终端主题') }}"></div>
           </div>
         </div>
       </div>
@@ -244,7 +246,7 @@
             <svg t="1778863118461" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="17075" width="200" height="200" aria-hidden="true"><path d="M810.666667 469.333333H334.08l208.213333-208.213333a43.008 43.008 0 0 0 0-60.586667 42.666667 42.666667 0 0 0-60.16 0l-281.173333 281.173334a42.666667 42.666667 0 0 0 0 60.16l281.173333 281.173333a42.666667 42.666667 0 0 0 60.16-60.16L334.08 554.666667H810.666667a42.666667 42.666667 0 0 0 0-85.333334z" p-id="17076"></path></svg>
           </button>
           <h2 id="settingsTitle">{{ $t('设置') }}</h2>
-          <button class="settings-close" id="settingsClose" type="button" aria-label="{{ $t('关闭设置') }}">&times;</button>
+          <button class="settings-close window-close" id="settingsClose" type="button" aria-label="{{ $t('关闭设置') }}"></button>
         </div>
         <div class="settings-feedback" id="settingsFeedback" aria-live="polite" hidden></div>
         <div class="settings-main">
@@ -319,6 +321,21 @@
               <section class="settings-section" aria-labelledby="settingsLineHeightTitle">
                 <div class="settings-section-head">
                   <h3 id="settingsLineHeightTitle">{{ $t('显示') }}</h3>
+                </div>
+                <div class="settings-number-row">
+                  <label class="settings-number-label" for="settingsHorizontalPaddingInput">
+                    <span id="settingsHorizontalPaddingLabel">{{ $t('左右内边距') }}</span>
+                    <span id="settingsHorizontalPaddingDescription">{{ $t('每侧 0–64px，默认 0px。状态仅保存在本地。') }}</span>
+                  </label>
+                  <div class="settings-number-control">
+                    <div class="settings-number-stepper">
+                      <input class="settings-number-input" id="settingsHorizontalPaddingInput" type="number" min="0" max="64" step="1" value="0" inputmode="numeric" aria-labelledby="settingsHorizontalPaddingLabel" aria-describedby="settingsHorizontalPaddingDescription" />
+                      <div class="settings-number-stepper-buttons">
+                        <button class="settings-number-stepper-button up" type="button" data-number-step="up" data-number-target="settingsHorizontalPaddingInput" aria-label="{{ $t('增加左右内边距') }}"></button>
+                        <button class="settings-number-stepper-button down" type="button" data-number-step="down" data-number-target="settingsHorizontalPaddingInput" aria-label="{{ $t('减少左右内边距') }}"></button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <div class="settings-number-row">
                   <label class="settings-number-label" for="settingsLineHeightInput">
@@ -571,13 +588,15 @@
                 </div>
               </section>
             </div>
-            <div class="settings-tab-panel" id="settingsPanelTheme" role="tabpanel" aria-labelledby="settingsTabTheme" data-settings-panel="theme" hidden>
-              <section class="settings-section settings-theme-section" aria-labelledby="settingsThemeTitle">
-                <div class="settings-section-head">
-                  <h3 id="settingsThemeTitle">{{ $t('终端主题') }}</h3>
-                </div>
-                <div class="settings-theme-list" id="settingsThemeList" role="listbox" aria-label="{{ $t('终端主题') }}"></div>
-              </section>
+            <div class="settings-tab-panel settings-theme-scroll-frame" id="settingsPanelTheme" role="tabpanel" aria-labelledby="settingsTabTheme" data-settings-panel="theme" hidden>
+              <div class="settings-theme-viewport overlay-scroll-viewport" id="settingsThemeViewport">
+                <section class="settings-section settings-theme-section" id="settingsThemeSection" aria-labelledby="settingsThemeTitle">
+                  <div class="settings-section-head">
+                    <h3 id="settingsThemeTitle">{{ $t('终端主题') }}</h3>
+                  </div>
+                  <div class="settings-theme-list" id="settingsThemeList" role="listbox" aria-label="{{ $t('终端主题') }}"></div>
+                </section>
+              </div>
             </div>
             <div class="settings-tab-panel" id="settingsPanelMobileShortcuts" role="tabpanel" aria-labelledby="settingsTabMobileShortcuts" data-settings-panel="mobile-shortcuts" hidden>
               <section class="settings-section settings-mobile-shortcuts-section" aria-labelledby="settingsMobileShortcutsTitle">
@@ -608,6 +627,13 @@
                     </button>
                   </div>
                 </div>
+                <div class="settings-desktop-preset-controls">
+                  <label for="settingsDesktopPresetSelect">{{ $t('快捷键预设') }}</label>
+                  <select class="settings-select" id="settingsDesktopPresetSelect" data-default-label="{{ $t('默认') }}"></select>
+                  <button class="settings-desktop-shortcut-edit" id="settingsDesktopPresetAddButton" type="button">{{ $t('添加预设') }}</button>
+                  <button class="settings-text-button danger" id="settingsDesktopPresetDeleteButton" type="button" hidden>{{ $t('删除预设') }}</button>
+                </div>
+                <p class="settings-section-hint">{{ $t('若组合键被系统或浏览器占用，可编辑为其他按键。') }}</p>
                 <div class="settings-desktop-shortcut-list" id="settingsDesktopShortcutList" aria-label="{{ $t('PC快捷键列表') }}"></div>
               </section>
             </div>
@@ -636,7 +662,7 @@
             <svg t="1778863118461" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="17075" width="200" height="200" aria-hidden="true"><path d="M810.666667 469.333333H334.08l208.213333-208.213333a43.008 43.008 0 0 0 0-60.586667 42.666667 42.666667 0 0 0-60.16 0l-281.173333 281.173334a42.666667 42.666667 0 0 0 0 60.16l281.173333 281.173333a42.666667 42.666667 0 0 0 60.16-60.16L334.08 554.666667H810.666667a42.666667 42.666667 0 0 0 0-85.333334z" p-id="17076"></path></svg>
           </button>
           <h2 id="deviceTitle">{{ $t('在线设备') }}</h2>
-          <button class="settings-close" id="deviceClose" type="button" aria-label="{{ $t('关闭在线设备') }}">&times;</button>
+          <button class="settings-close window-close" id="deviceClose" type="button" aria-label="{{ $t('关闭在线设备') }}"></button>
         </div>
         <div class="settings-feedback device-feedback" id="deviceFeedback" aria-live="polite" hidden></div>
         <div class="settings-main device-main">
@@ -672,7 +698,12 @@
           </label>
           <label class="settings-service-forward-field settings-service-forward-field-full">
             <span>{{ $t('路径或查询参数') }}</span>
-            <input id="serviceForwardPathInput" type="text" autocomplete="off" placeholder="{{ $t('/ 或 /base?x=1') }}" />
+            <input id="serviceForwardPathInput" type="text" autocomplete="off" placeholder="{{ $t('/base?x=1 或 x=1') }}" />
+          </label>
+          <label class="settings-switch-row settings-service-forward-switch" for="serviceForwardHostHeaderInput">
+            <span class="settings-switch-label">{{ $t('Host 使用后端地址') }}</span>
+            <input class="settings-switch-input" id="serviceForwardHostHeaderInput" type="checkbox" />
+            <span class="settings-switch" aria-hidden="true"></span>
           </label>
           <label class="settings-service-forward-field">
             <span>{{ $t('显示名称') }}</span>
@@ -818,18 +849,38 @@
       <section class="attachment-panel" id="attachmentPanel" role="dialog" aria-modal="true" aria-labelledby="attachmentTitle">
         <div class="attachment-header">
           <h2 class="attachment-title" id="attachmentTitle">{{ $t('文件管理') }}</h2>
-          <button class="attachment-close" id="attachmentClose" type="button" aria-label="{{ $t('关闭') }}">&times;</button>
         </div>
-        <div class="attachment-actions">
+        <div class="attachment-actions" data-attachment-menu="files">
           <button class="attachment-action" id="attachmentClipboard" type="button">
             <span class="attachment-action-title">{{ $t('上传粘贴板内容') }}</span>
+            <span class="attachment-action-subtitle">{{ $t('把剪贴板里的文件或图片传到终端') }}</span>
           </button>
           <button class="attachment-action" id="attachmentFile" type="button">
             <span class="attachment-action-title">{{ $t('上传文件') }}</span>
+            <span class="attachment-action-subtitle">{{ $t('从这台设备选择文件上传') }}</span>
           </button>
           <button class="attachment-action" id="attachmentDownload" type="button">
             <span class="attachment-action-title">{{ $t('下载文件') }}</span>
+            <span class="attachment-action-subtitle">{{ $t('从终端所在目录下载到本机') }}</span>
           </button>
+        </div>
+        <div class="attachment-actions" data-attachment-menu="upload" hidden>
+          <button class="attachment-action" id="attachmentUploadLibrary" type="button">
+            <span class="attachment-action-title">{{ $t('照片图库') }}</span>
+            <span class="attachment-action-subtitle">{{ $t('从相册选择照片或视频') }}</span>
+          </button>
+          <button class="attachment-action" id="attachmentUploadCamera" type="button">
+            <span class="attachment-action-title">{{ $t('拍照或录像') }}</span>
+            <span class="attachment-action-subtitle">{{ $t('用相机拍下后上传') }}</span>
+          </button>
+          <button class="attachment-action" id="attachmentUploadBrowse" type="button">
+            <span class="attachment-action-title">{{ $t('选取文件') }}</span>
+            <span class="attachment-action-subtitle">{{ $t('从「文件」中选择') }}</span>
+          </button>
+        </div>
+        <div class="attachment-actions" data-attachment-menu="camera" hidden>
+          <button class="attachment-action" id="attachmentCapturePhoto" type="button">{{ $t('拍照') }}</button>
+          <button class="attachment-action" id="attachmentCaptureVideo" type="button">{{ $t('录像') }}</button>
         </div>
       </section>
     </div>
@@ -843,7 +894,7 @@
             <h2 class="attachment-browser-title" id="attachmentBrowserTitle">{{ $t('下载文件') }}</h2>
             <div class="attachment-browser-path" id="attachmentBrowserPath">/</div>
           </div>
-          <button class="attachment-browser-close" id="attachmentBrowserClose" type="button" aria-label="{{ $t('关闭') }}">&times;</button>
+          <button class="attachment-browser-close window-close" id="attachmentBrowserClose" type="button" aria-label="{{ $t('关闭') }}"></button>
         </div>
         <nav class="attachment-browser-breadcrumbs" id="attachmentBrowserBreadcrumbs" aria-label="{{ $t('路径导航') }}"></nav>
         <div class="attachment-browser-sortbar" id="attachmentBrowserSortbar" aria-label="{{ $t('文件列表排序') }}">

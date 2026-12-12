@@ -10,6 +10,8 @@ const contextPaneActions = new Set([
   "split-vertical",
   "split-horizontal",
   "move-pane-new-tab",
+  "move-pane-direction",
+  "move-pane-target",
   "close-pane",
 ]);
 const contextTabActions = new Set([
@@ -27,8 +29,12 @@ const shortcutActions = Object.freeze({
   "rename-tab": "rename_tab", "close-tab": "close_tab", "close-other-tabs": "close_other_tabs",
   "move-tab-first": "move_tab_to_first", "move-tab-left": "move_tab_left",
   "move-tab-right": "move_tab_right", "move-tab-last": "move_tab_to_last",
+  "move-pane-new-tab": "move_pane_to_tab", "move-pane-target": "move_pane_to_existing_tab",
   "split-vertical": "vertical_split", "split-horizontal": "horizontal_split", "close-pane": "close_pane", theme: "theme",
 });
+const paneDirections = ["up", "down", "left", "right"];
+const paneSubmenuActions = new Set(["move-pane-direction", "move-pane-target"]);
+const submenuHoverGraceMs = 150;
 const touchContextMenuSuppressWindowMs = 1400;
 const touchContextMenuSuppressDistancePx = 32;
 
@@ -63,6 +69,10 @@ export function createTerminalContextMenuController({
   closeOtherTabs = () => {},
   splitPane = () => {},
   movePaneToNewTab = () => {},
+  canMovePaneToExistingTab = () => false,
+  movePaneToExistingTab = () => {},
+  getNeighboringPane = () => "",
+  movePaneInDirection = () => {},
   closePane = () => {},
   closeTab = () => {},
   openTheme = () => {},
@@ -72,6 +82,9 @@ export function createTerminalContextMenuController({
   const menuView = view || createTerminalContextMenuView({ documentObject, windowObject });
   let contextTarget = null;
   let contextGeneration = 0;
+  let paneChoices = null;
+  let paneChoiceTrigger = null;
+  let hoverTimer = 0;
   let lastTerminalTouchContextMenuCandidate = null;
   let mobileActionSheetIgnoreClicksUntil = 0;
   let started = false;
@@ -120,6 +133,10 @@ export function createTerminalContextMenuController({
     switch (action) {
       case "copy":
         return hasSelection(pane);
+      case "move-pane-direction":
+        return paneDirections.some((id) => getNeighboringPane(tab, pane?.id, id));
+      case "move-pane-target":
+        return canMovePaneToExistingTab() && Array.from(getOrderedTabs()).some((item) => item.id !== tab?.id);
       case "move-pane-new-tab":
         return Boolean(tab && pane && tab.panes.size > 1);
       case "close-other-tabs":
@@ -145,15 +162,65 @@ export function createTerminalContextMenuController({
     && (!contextLinkActions.has(action) || Boolean(target?.link))
   );
 
+  const renderDesktop = (target) => menuView.renderDesktop({
+    x: target.x, y: target.y, focus: target.useKeyboard, target,
+    isActionVisible: (action) => isDesktopActionVisible(action, target),
+    isActionEnabled: (action) => !action.startsWith("move-pane-") || isContextActionEnabled(action, target),
+    shortcutForAction: (action) => getShortcutHint(shortcutActions[action] || ""),
+  });
+
   const openTabMenu = (event, target) => {
     if (disposed || isMobileLayout() || !getTabById(target?.tabId)) return false;
+    closeContextMenu();
+    contextTarget = { ...target, x: event.clientX, y: event.clientY, useKeyboard: event.button === 0 };
+    return renderDesktop(contextTarget);
+  };
+
+  const stopHoverTimer = () => {
+    windowObject.clearTimeout(hoverTimer);
+    hoverTimer = 0;
+  };
+
+  const closePaneChoices = ({ focusParent = false } = {}) => {
+    stopHoverTimer();
+    paneChoices = null;
+    paneChoiceTrigger = null;
+    menuView.closeFlyout({ focusParent });
+  };
+
+  const openPaneChoices = (action, target, { trigger = null, focus = true } = {}) => {
+    if (!isContextActionEnabled(action, target)) return false;
+    stopHoverTimer();
+    if (trigger && paneChoiceTrigger === trigger) {
+      if (focus) menuView.focusFlyout();
+      return true;
+    }
+    const tab = resolveTab(target);
+    const pane = resolvePane(target);
+    const choices = action === "move-pane-direction"
+      ? paneDirections.map((id) => ({
+        id, hint: getShortcutHint(`move_pane_${id}`), disabled: !getNeighboringPane(tab, pane.id, id),
+        execute: () => movePaneInDirection(tab, pane.id, id),
+      }))
+      : Array.from(getOrderedTabs()).map((item) => ({
+        id: item.id, label: item.label || item.id, current: item.id === tab.id, disabled: item.id === tab.id,
+        execute: () => movePaneToExistingTab(tab.id, pane.id, item.id),
+      }));
+    const rect = pane.shellEl?.getBoundingClientRect?.();
     contextGeneration += 1;
     contextTarget = target;
-    return menuView.renderDesktop({
-      x: event.clientX, y: event.clientY, target,
-      isActionVisible: (action) => isDesktopActionVisible(action, target),
-      shortcutForAction: (action) => getShortcutHint(shortcutActions[action] || ""),
+    paneChoices = choices;
+    paneChoiceTrigger = trigger;
+    return menuView.renderFlyout({
+      choices, trigger, focus,
+      label: menuView.elements.desktopMenu?.querySelector(`[data-action="${action}"]`)?.textContent.trim() || "",
+      x: target.x ?? rect?.left, y: target.y ?? rect?.top,
     });
+  };
+
+  const scheduleHoverChange = (callback) => {
+    stopHoverTimer();
+    hoverTimer = windowObject.setTimeout(callback, submenuHoverGraceMs);
   };
 
   const buildMobileContextTarget = () => {
@@ -170,6 +237,7 @@ export function createTerminalContextMenuController({
 
   const closeContextMenu = () => {
     contextGeneration += 1;
+    closePaneChoices();
     menuView.closeDesktop();
     contextTarget = null;
   };
@@ -262,11 +330,19 @@ export function createTerminalContextMenuController({
     }
   };
 
-  const runContextAction = (action) => {
+  const runContextAction = (button) => {
     const target = contextTarget;
-    menuView.closeDesktop();
-    contextTarget = null;
-    if (target) {
+    if (!target || !button) return;
+    const action = button.dataset.action;
+    if (paneSubmenuActions.has(action)) {
+      openPaneChoices(action, target, { trigger: button });
+      return;
+    }
+    const choice = paneChoices?.find(({ id }) => action === `pane-choice:${id}`);
+    closeContextMenu();
+    if (choice && !choice.disabled) {
+      runAction(choice.execute);
+    } else if (!action.startsWith("pane-choice:")) {
       performContextAction(action, target);
     }
   };
@@ -301,7 +377,8 @@ export function createTerminalContextMenuController({
     }
     menuView.closeMobile();
     contextTarget = null;
-    performContextAction(action, target);
+    if (action === "move-pane-target") openPaneChoices(action, target);
+    else performContextAction(action, target);
   };
 
   const markTerminalTouchContextMenuCandidate = (touch) => {
@@ -343,17 +420,66 @@ export function createTerminalContextMenuController({
     windowObject,
     elements: menuView.elements,
     handlers: {
-      onDesktopAction: (event) => {
-        const action = menuView.desktopActionFromTarget(event?.target);
-        if (action) {
-          runContextAction(action);
+      onDesktopAction: (event) => runContextAction(menuView.desktopButtonFromTarget(event.target)),
+      onParentPointerOver: (event) => {
+        if (event.pointerType === "touch" || !contextTarget) return;
+        const button = menuView.desktopButtonFromTarget(event.target);
+        if (button?.contains(event.relatedTarget)) return;
+        const open = paneSubmenuActions.has(button?.dataset.action);
+        if (open) {
+          const show = () => openPaneChoices(button.dataset.action, contextTarget, { trigger: button, focus: false });
+          if (!paneChoiceTrigger || paneChoiceTrigger === button) show();
+          else scheduleHoverChange(show);
+        } else if (paneChoiceTrigger && button) {
+          scheduleHoverChange(closePaneChoices);
         }
       },
-      onDocumentKeydown: (event) => {
-        if (event?.key === "Escape") {
-          closeContextMenu();
-          closeMobileActionSheet();
+      onFlyoutPointerEnter: stopHoverTimer,
+      onMenuPointerLeave: (event) => {
+        if (paneChoiceTrigger && !menuView.containsDesktopTarget(event.relatedTarget)) {
+          scheduleHoverChange(closePaneChoices);
         }
+      },
+      onParentScroll: () => {
+        if (paneChoiceTrigger) closePaneChoices();
+      },
+      onDocumentKeydown: (event) => {
+        if (menuView.isDesktopOpen()) {
+          const button = menuView.desktopButtonFromTarget(documentObject.activeElement);
+          let handled = true;
+          switch (event.key) {
+            case "Escape":
+            case "ArrowLeft":
+              if (paneChoiceTrigger) closePaneChoices({ focusParent: true });
+              else if (event.key === "Escape") {
+                const pane = resolvePane(contextTarget) || getActiveSession();
+                closeContextMenu();
+                if (pane && pane === getActiveSession()) focusSession(pane);
+              } else handled = false;
+              break;
+            case "ArrowRight":
+              if (paneSubmenuActions.has(button?.dataset.action)) runContextAction(button);
+              else handled = false;
+              break;
+            case "ArrowUp":
+            case "ArrowDown":
+            case "Home":
+            case "End":
+              stopHoverTimer();
+              handled = menuView.moveDesktopFocus(event.key);
+              break;
+            case "Tab":
+              closeContextMenu();
+              handled = false;
+              break;
+            default:
+              handled = false;
+          }
+          if (handled) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        } else if (event.key === "Escape") closeMobileActionSheet();
       },
       onDocumentPointerDown: (event) => {
         if (menuView.isDesktopOpen() && !menuView.containsDesktopTarget(event?.target)) {
@@ -373,6 +499,7 @@ export function createTerminalContextMenuController({
       },
       onMobileClose: () => closeMobileActionSheet(),
       onResize: () => {
+        if (menuView.isDesktopOpen()) closeContextMenu();
         if (!isTouchShortcutLayout()) {
           closeMobileActionSheet();
         } else if (menuView.isMobileOpen()) {
@@ -410,16 +537,12 @@ export function createTerminalContextMenuController({
             closeContextMenu();
             return;
           }
-          const generation = ++contextGeneration;
+          closeContextMenu();
+          const generation = contextGeneration;
           const render = (target) => {
             if (disposed || generation !== contextGeneration || !target) return;
-            contextTarget = target;
-            menuView.renderDesktop({
-              x: event.clientX,
-              y: event.clientY,
-              target,
-              isActionVisible: (action) => isDesktopActionVisible(action, target),
-            });
+            contextTarget = { ...target, x: event.clientX, y: event.clientY, useKeyboard: event.button === 0 };
+            renderDesktop(contextTarget);
           };
           const fallback = {
               type: "pane",
@@ -453,6 +576,16 @@ export function createTerminalContextMenuController({
       });
     },
     openTabMenu,
+    openPaneDestinationMenu(tab, paneId) {
+      if (disposed) return false;
+      if (!canMovePaneToExistingTab()) {
+        showToast("请更新终端服务以移动窗格。");
+        return false;
+      }
+      const opened = openPaneChoices("move-pane-target", { type: "pane", tabId: tab.id, paneId });
+      if (!opened) showToast("没有可移入的其他会话。");
+      return opened;
+    },
     close: closeContextMenu,
     closeMobile: closeMobileActionSheet,
     dispose() {
@@ -460,7 +593,7 @@ export function createTerminalContextMenuController({
         return;
       }
       disposed = true;
-      contextTarget = null;
+      closeContextMenu();
       lastTerminalTouchContextMenuCandidate = null;
       lifecycle.dispose();
       menuView.dispose();

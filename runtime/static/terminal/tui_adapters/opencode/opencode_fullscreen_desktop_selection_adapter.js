@@ -1,11 +1,11 @@
 import { installFullscreenTuiDesktopSelectionAdapter } from "../common/index.js";
-import { isOpencodeFullscreenTouchCandidate } from "./opencode_fullscreen_touch.js";
+import { isOpencodeTerminalIdentity } from "./identity.js";
 
 export const isOpencodeFullscreenDesktopSelectionCandidate = (
   session,
   { mouseTracking = false, button = -1, touchSelectionLayout = false } = {},
 ) => (
-  isOpencodeFullscreenTouchCandidate(session, { mouseTracking })
+  isOpencodeTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 0
   && touchSelectionLayout !== true
 );

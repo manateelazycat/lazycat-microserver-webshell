@@ -6,7 +6,6 @@ export {
 } from "./agent_protocol_update/index.js";
 export { createAppRuntimeRecoveryController } from "./runtime_recovery_controller.js";
 export { createAppRuntimeRecoveryLifecycle } from "./runtime_recovery_lifecycle.js";
-export { createMobileSelectController } from "./mobile_select_controller.js";
 export { createDialogController } from "./dialog_controller.js";
 export { createAppDOMRegistry } from "./dom_registry.js";
 export { createAppLayoutController } from "./layout/index.js";

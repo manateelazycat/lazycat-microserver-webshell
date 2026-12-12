@@ -14,6 +14,7 @@
 - `workspace.go`、`workspace_recovery.go`：工作区 HTTP 接口与按账号/实例保存的可选重启恢复描述。
 - `client_terminal.go`、`client_recovery.go`：PC 票据/Unified 转发与可选布局恢复，共用账号隔离的文档存储，不引用容器安装逻辑。
 - `attachments.go`、`settings.go`、`devices.go`：原文件、设置和设备接口。
+- `diagnostic_download.go`：Android 微服 WebView 的同源日志下载入口。按认证账号隔离，Markdown 只保留在内存中，下载链接有效期为两分钟。
 - `dependencies.go`：显式列出沿用原调用形式的 Core/Unix/日志接口别名，便于审查跨包依赖。
 
 ## 边界与约束
@@ -26,13 +27,15 @@ v35 显式兼容 v34/v33/v32/v31/v30/v29/v28/v27 及原容器兼容版本，版�
 
 版本是否最新、是否可 attach、是否支持工作区恢复、是否可导入内存快照是不同判断：v27/v28/v29/v30/v31/v32/v33/v34 继续提供标签排序和工作区恢复，v26/v27/v28/v29/v30/v31/v32/v33/v34/v35 使用同一快照 WASM；更早的兼容 agent 沿用字节回放。以后升级不能只修改版本常量而漏掉这些能力边界。
 
+v70 的工作区动作可要求指定的 `workspace_generation`，创建会话可携带 `label`，并从同一次动作响应取得 `created_tab_id`。浏览器和 LightOS MCP 都使用现有的工作区和 Unified WebSocket 入口。v69 沿用已有 attach、工作区恢复和快照支持。
+
 ## 验证
 
 根目录执行 `go build .`、`go vet ./...`、`npm run build`。既有 `lzc-build.yml` 和 lightos-admin 的 `lightos-build.sh` 继续使用同一构建入口及内嵌校验。
 
 实际功能回归按 `spec-tests/ENVIRONMENT.md` 绑定设备/账号，检查容器列表、授权、工作区、文件、统一连接和重连；未在真实环境执行的内容不能标记通过。
 
-当前 Agent v58 接入官方 Ghostty 图片核心，见 `core/README.md`。Provider 显式保留 v57 及既有 attach、工作区恢复兼容列表，也保留 v56/v57 的 GHOSTSNP 协商能力。图片会话仍使用原始历史回放；不会自动替换正在运行的旧 Agent 或重启用户进程。实际 WASM 摘要从随包分发清单读取，不在此维护独立兼容基线。
+Agent v59 沿用 v58 的 attach、工作区恢复和快照协议，补充 Linux 前台工具识别。v58 接入官方 Ghostty 图片核心，见 `core/README.md`。Provider 显式保留 v57 及既有 attach、工作区恢复兼容列表，也保留 v56/v57 的 GHOSTSNP 协商能力。图片会话仍使用原始历史回放；不会自动替换正在运行的旧 Agent 或重启用户进程。实际 WASM 摘要从随包分发清单读取，不在此维护独立兼容基线。
 
 v52 在 v51 之上透传可选 `pane.agent {id,name,source}`（含通过 `di` 挂载的 agent，`source` 为 `di`；识别已安装的 Antigravity CLI `agy`）；旧客户端可忽略新增字段。身份不推断工作状态；无可靠进程身份时省略，继续显示普通命令。v52 同时撤回 OSC 133 语义区段的 agent 生命周期推断，并处理 CAN/SUB 取消控制字符串。帧、元数据和 `ghostty-snapshot-v1` 快照格式与 v51 相同，快照协商同时接受 v51 与 v52。Provider 与实例 daemon 需同时更新才有 agent 身份；已兼容的 v51 daemon 不会自动停止。只重启 Provider 不会停止独立实例 daemon；重启目标 daemon 会丢失其 shell/PTY 与内存历史，独立 DI 的 setsid daemon/子 PTY 可由 `di` 重新连接。
 
@@ -51,3 +54,17 @@ v44 增加 `mobile_pre_input_enabled` 设置：GET 返回布尔值，PUT 支持�
 客户端 launcher v5 / host_protocol 1 通过限实例接入 API 登记、续权和准备更新，运行及目标版本跟随 LightOS LPK，产物摘要用于完整性与缓存。物理机 PTY 在进程内复用 hportal 的独立薄库，不增加 PTY RPC。
 
 票据中的 `terminal_certificate` 存在时，clienttransport 在原 SDK gRPC 流内固定信任 worker 证书并建立 TLS，业务仍验证用途票据；缺少该字段的旧客户端保留 HTTP 兼容路径。
+
+Agent v60 引入终端点击接管协议。Provider 保留 v59 的工作区、快照和 attach 兼容性。更新后的入口可拒绝旧页面的无授权尺寸声明，已运行的兼容 Agent 保持原有生命周期。
+
+Agent v62 支持 Mac 物理机通过签名校验后的本机 Unix IPC 接入既有 Unified 队列。Provider 保留 v61 的协议和快照兼容能力。
+
+Agent v61 沿用 v60 的终端帧、工作区和快照能力。Provider 使用非登录 shell 检查、安装和启动容器 Agent，通过退出码和标准输出中的完整回执判断执行结果，标准错误进入诊断记录。
+
+Agent v65 随实例目录权限提示发布。Provider 使用实例用户检查目录权限，通过文件列表脚本输出识别权限拒绝并返回 HTTP 403。v64 继续支持 attach、工作区恢复和快照协商。
+
+Provider 为 v66 工作区声明 `move_pane_to_existing_tab`。v65 继续支持原有 attach、恢复和快照协商。
+
+`GET /api/settings` 随设置快照返回 `desktop_shortcut_presets`。`PUT /api/settings` 通过 `desktop_shortcut_preset` 更新一个预设，字段为 `id`、`name` 和 `shortcuts`。`{"id":"custom-…","delete":true}` 删除指定自定义预设，重复请求仍成功。`require_existing: true` 将编辑限于已有预设，避免较旧的页面恢复已删除的预设。内置 MacOS/Linux 的 `shortcuts: null` 恢复初始配置，`[]` 保存空配置。默认预设沿用 `desktop_shortcuts`。
+
+v71 随快捷键预设删除发布，v70 继续支持 attach、工作区恢复和快照。

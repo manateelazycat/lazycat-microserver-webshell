@@ -2,7 +2,7 @@
 
 ## 职责
 
-`policy/` 维护终端交互所需的无状态识别和小范围策略：Grok/Claude/Codex/opencode fullscreen 会话候选适配、终端位置描述，以及用户输入前滚到底部并清理旧滚动动画。精确工具身份判断由 `terminal/tui_adapters/` 中各自的工具目录拥有，本模块只转出并组合 mouse tracking / 布局参数。它不创建或关闭 WebSocket，不拥有 session、history、resize、presentation 或输入队列状态。
+`policy/` 维护终端交互所需的无状态识别和小范围策略：Grok/Claude/Codex/OpenCode 桌面右键与拖选候选、终端位置描述，以及用户输入前滚到底部并清理旧滚动动画。精确工具身份判断由 `terminal/tui_adapters/` 中各自的工具目录拥有，本模块只转出并组合 mouse tracking / 布局参数。它不创建或关闭 WebSocket，不拥有 session、history、resize、presentation 或输入队列状态。
 
 ## 公开入口
 

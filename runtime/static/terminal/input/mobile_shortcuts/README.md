@@ -4,6 +4,8 @@
 
 `mobile_shortcuts/` 负责终端底部快捷键栏的状态、按钮渲染、触摸/指针交互、长按重复输入、sticky modifier、触感反馈和键盘保活。快捷键动作通过显式回调交给 workspace、terminal、settings、selection、clipboard 和 attachment 模块执行。
 
+触感开关控制快捷键触发的轻触反馈。微服 WebView 通过 Android 的 `lzc_vibrate.Vibrate` 或 iOS 的 `VibrateDevice` 触发反馈。独立浏览器在支持 Vibration API 时使用浏览器反馈。iOS 微服内长按选中文字和长按拖起会话排序也使用 `VibrateDevice`，并遵守同一开关。
+
 本模块不拥有 tab/pane/session、输入队列、IME composition、transport、history、resize、rendering 或业务设置值，也不创建 WebSocket，不执行历史回放，不显示 replay、snapshot、resize 或重连中间过程。
 
 ## 公开入口

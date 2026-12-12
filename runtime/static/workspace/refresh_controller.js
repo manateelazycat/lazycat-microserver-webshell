@@ -58,7 +58,7 @@ export function createWorkspaceRefreshController({
     return { state, requestName, generation, stateRevision, mutationVersion };
   };
 
-  const apply = ({ state, requestName, generation, stateRevision, mutationVersion }, { focus = false } = {}) => {
+  const apply = ({ state, requestName, generation, stateRevision, mutationVersion }, { focus = false, preserveLocalState = false } = {}) => {
     if (disposed || !isCurrentRequest(requestName, generation)) {
       return state;
     }
@@ -67,7 +67,7 @@ export function createWorkspaceRefreshController({
       || getMutationState().pending) return state;
     ensureResponseSelector(state, requestName);
     observeServerRevision(state);
-    applyWorkspaceState(state, { focus, instanceName: requestName, generation });
+    applyWorkspaceState(state, { focus, instanceName: requestName, generation, preserveLocalState });
     markStartupMetric("workspaceAppliedAt");
     appendStartupTrace("workspace 应用完成", `tabs=${getTabCount()}`, {
       dedupeKey: "workspace-applied",
@@ -78,11 +78,12 @@ export function createWorkspaceRefreshController({
 
   const refresh = async ({
     focus = false,
+    preserveLocalState = false,
     instanceName = getActiveName(),
     generation = getActiveGeneration(),
   } = {}) => measureTask("workspace refresh", async () => {
     const result = await request({ instanceName, generation });
-    return apply(result, { focus });
+    return apply(result, { focus, preserveLocalState });
   });
 
   lifecycle = lifecycleFactory({
@@ -94,12 +95,23 @@ export function createWorkspaceRefreshController({
     runRefresh: (context) => refresh(context),
   });
 
-  const refreshWithRetry = async (options = {}) => {
+  const refreshWithRetry = async ({
+    instanceName = getActiveName(),
+    generation = getActiveGeneration(),
+    ...options
+  } = {}) => {
+    const context = { ...options, instanceName, generation };
     try {
-      return await refresh(options);
+      return await refresh(context);
     } catch (error) {
-      if (error?.agentProtocolUpdateRequired !== true) {
-        lifecycle.schedule(options);
+      if (disposed || !isCurrentRequest(instanceName, generation)) return false;
+      if (error?.agentProtocolUpdateRequired !== true && error?.retryable !== false && lifecycle.schedule(context)
+        && error?.retryable === true) {
+        lifecycleOptions.logWarning?.("[workspace-recovery] initial refresh failed; retry scheduled", {
+          name: instanceName,
+          error: error.message,
+        });
+        return false;
       }
       throw error;
     }

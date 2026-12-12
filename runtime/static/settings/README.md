@@ -8,7 +8,7 @@
 
 字体模块下方先显示光标样式，再显示字体大小。字体大小复用历史行数的数字输入和上下增减控件，打开时显示当前字号；输入范围沿用 10–32px，默认值为 16px。字号、行间距、历史行数的圆形恢复默认按钮通过 HTML `hidden` 隐藏，保留原有设置逻辑及数字输入/增减入口；不影响快捷键页的恢复默认操作。手动输入停止 360ms 或触发 change 后，统一调用 `setTerminalFontSize()`，沿用本机字号存储和现有 metrics 生效流程；快捷键调字号也同步更新输入框。关闭面板及 pagehide 提交尚未应用的有效字号，dispose 清除待提交计时器。服务端设置响应不覆盖正在等待提交的字号输入。
 
-光标样式文本下拉框提供块状、竖线和下划线，默认块状，沿用快捷键编辑器的选择框样式及移动端展开选项交互。`terminalCursorStyle` 属于设置快照，`getTerminalCursorStyle()` 供新建终端读取，`onTerminalCursorStyleChange` 将现有终端的显示更新交给 rendering owner。选项使用原生 select 支持键盘选择。
+光标样式文本下拉框提供块状、竖线和下划线，默认块状，与快捷键预设、快捷键编辑器共用自绘下拉菜单。`terminalCursorStyle` 属于设置快照，`getTerminalCursorStyle()` 供新建终端读取，`onTerminalCursorStyleChange` 将现有终端的显示更新交给 rendering owner。选项支持方向键、Enter 和 Escape。
 
 ## 公开入口
 
@@ -87,3 +87,5 @@ controller 对外提供只读快照/getter、`start()`、`load()`、`open()`、`
 字号区域的标题与说明采用 6px 间距，其他设置分组继续使用原有间距。
 
 手机端输入新增默认关闭的预输入框开关，快照字段为 `mobilePreInputEnabled`，仅保存 `mobile_pre_input_enabled`；复用串行保存、pending overlay、失败回滚和控件禁用。`getMobilePreInputEnabled()` 与 `onMobilePreInputChange` 只提供偏好，不持有草稿或附件，预输入交互由 `terminal/pre_input/` 独立维护。
+
+PC 快捷键提供默认、MacOS、Linux 三个内置预设。新增预设以当前绑定作为起点。选中自定义预设时可删除，服务器确认后当前浏览器使用默认预设。当前预设 ID 存在本地浏览器。默认预设仍写入 `desktop_shortcuts`，其他预设通过 `desktop_shortcut_preset` 逐个保存，由 `desktop_shortcut_presets` 回传。切换预设同时更新键盘匹配和快捷键提示。

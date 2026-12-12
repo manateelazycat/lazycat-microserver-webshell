@@ -38,11 +38,13 @@ func (d *agentDaemon) ensureWorkspaceLocked(request AgentRequest) (*terminalWork
 			nextTabID:           1,
 			nextPaneID:          1,
 		}
-		if err := workspace.createTabLocked("", "", NormalizeCols(request.Cols), NormalizeRows(request.Rows)); err != nil {
+		if err := workspace.createTabLocked("", "", "", NormalizeCols(request.Cols), NormalizeRows(request.Rows)); err != nil {
 			return nil, err
 		}
 		d.workspace = workspace
 	}
+	d.workspace.mu.Lock()
+	defer d.workspace.mu.Unlock()
 	if d.workspace.selector == "" {
 		d.workspace.selector = d.selector
 	}
@@ -56,9 +58,9 @@ func (d *agentDaemon) ensureWorkspaceLocked(request AgentRequest) (*terminalWork
 	if d.workspace.username == "" || strings.TrimSpace(request.Username) != "" {
 		d.workspace.username = d.username
 	}
-	d.workspace.setHistoryLimitBytes(historyLimitBytes)
+	d.workspace.setHistoryLimitBytesLocked(historyLimitBytes)
 	if len(d.workspace.tabs) == 0 {
-		if err := d.workspace.createTabLocked("", "", NormalizeCols(request.Cols), NormalizeRows(request.Rows)); err != nil {
+		if err := d.workspace.createTabLocked("", "", "", NormalizeCols(request.Cols), NormalizeRows(request.Rows)); err != nil {
 			return nil, err
 		}
 	}
@@ -143,6 +145,11 @@ func (d *agentDaemon) applyWorkspaceAction(ctx context.Context, request AgentReq
 		return d.restoreWorkspace(request)
 	}
 	d.mu.Lock()
+	if generation := request.Action.WorkspaceGeneration; generation != "" &&
+		(d.workspace == nil || d.workspace.workspaceGeneration != generation) {
+		d.mu.Unlock()
+		return WorkspaceState{}, errors.New("workspace generation changed")
+	}
 	workspace, err := d.ensureWorkspaceLocked(request)
 	d.mu.Unlock()
 	if err != nil {
@@ -151,10 +158,12 @@ func (d *agentDaemon) applyWorkspaceAction(ctx context.Context, request AgentReq
 	if request.Action.Action == "create_tab" || request.Action.Action == "split_pane" {
 		_, _ = workspace.refreshActivity(ctx)
 	}
-	if err := workspace.applyAction(*request.Action); err != nil {
-		return WorkspaceState{}, err
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed || d.workspace != workspace {
+		return WorkspaceState{}, errors.New("workspace generation changed")
 	}
-	return workspace.snapshot(), nil
+	return workspace.applyAction(*request.Action)
 }
 
 func (d *agentDaemon) restoreWorkspace(request AgentRequest) (WorkspaceState, error) {

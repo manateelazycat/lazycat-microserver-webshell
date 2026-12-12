@@ -60,7 +60,7 @@ func (m *WorkspaceManager) getOrCreate(ctx context.Context, selector string, col
 		nextTabID:           1,
 		nextPaneID:          1,
 	}
-	if err := workspace.createTabLocked("", "", NormalizeCols(cols), NormalizeRows(rows)); err != nil {
+	if err := workspace.createTabLocked("", "", "", NormalizeCols(cols), NormalizeRows(rows)); err != nil {
 		return nil, err
 	}
 	m.workspaces[selector] = workspace

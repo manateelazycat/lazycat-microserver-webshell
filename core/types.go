@@ -58,6 +58,7 @@ type WorkspaceState struct {
 	AgentCapabilities   []string   `json:"agent_capabilities,omitempty"`
 	WorkspaceGeneration string     `json:"workspace_generation,omitempty"`
 	ActiveTabID         string     `json:"active_tab_id"`
+	CreatedTabID        string     `json:"created_tab_id,omitempty"`
 	RecentTabIDs        []string   `json:"recent_tab_ids"`
 	Tabs                []tabState `json:"tabs"`
 }
@@ -93,20 +94,24 @@ type paneSummary struct {
 	ExitRetained      bool           `json:"exit_retained,omitempty"`
 }
 
+const MovePaneToExistingTab = "move_pane_to_existing_tab"
+
 type WorkspaceActionRequest struct {
-	Action       string                     `json:"action"`
-	TabID        string                     `json:"tab_id"`
-	BeforeTabID  string                     `json:"before_tab_id,omitempty"`
-	PaneID       string                     `json:"pane_id"`
-	RecentTabIDs []string                   `json:"recent_tab_ids,omitempty"`
-	Direction    string                     `json:"direction"`
-	Label        string                     `json:"label"`
-	Layout       *layoutNode                `json:"layout"`
-	ActivePaneID string                     `json:"active_pane_id"`
-	Cols         int                        `json:"cols"`
-	Rows         int                        `json:"rows"`
-	Position     string                     `json:"position"`
-	Recovery     *WorkspaceRecoveryDocument `json:"recovery,omitempty"`
+	WorkspaceGeneration string                     `json:"workspace_generation,omitempty"`
+	Action              string                     `json:"action"`
+	TabID               string                     `json:"tab_id"`
+	TargetTabID         string                     `json:"target_tab_id,omitempty"`
+	BeforeTabID         string                     `json:"before_tab_id,omitempty"`
+	PaneID              string                     `json:"pane_id"`
+	RecentTabIDs        []string                   `json:"recent_tab_ids,omitempty"`
+	Direction           string                     `json:"direction"`
+	Label               string                     `json:"label"`
+	Layout              *layoutNode                `json:"layout"`
+	ActivePaneID        string                     `json:"active_pane_id"`
+	Cols                int                        `json:"cols"`
+	Rows                int                        `json:"rows"`
+	Position            string                     `json:"position"`
+	Recovery            *WorkspaceRecoveryDocument `json:"recovery,omitempty"`
 }
 
 type WorkspaceActivityState struct {
@@ -123,12 +128,18 @@ type TerminalControlMessage struct {
 	PixelWidth  int    `json:"pixel_width,omitempty"`
 	PixelHeight int    `json:"pixel_height,omitempty"`
 	ResizeEpoch string `json:"resize_epoch,omitempty"`
+	OwnerEpoch  string `json:"owner_epoch,omitempty"`
 	Claim       bool   `json:"claim,omitempty"`
 	Data        string `json:"data"`
 	Generated   bool   `json:"generated,omitempty"`
 	Foreground  string `json:"foreground,omitempty"`
 	Background  string `json:"background,omitempty"`
 	Cursor      string `json:"cursor,omitempty"`
+}
+
+// ResizeGestureRequired lets an older page continue using the connection without changing the PTY.
+func (m TerminalControlMessage) ResizeGestureRequired() map[string]any {
+	return map[string]any{"type": "resize-error", "resize_epoch": m.ResizeEpoch, "reason": "resize_gesture_required"}
 }
 
 // AgentIdentity is process identity, never evidence of an active model turn.

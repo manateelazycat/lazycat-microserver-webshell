@@ -9,6 +9,7 @@ export function createWorkspaceRefreshLifecycle({
   runRefresh = () => Promise.resolve(false),
   logInfo = () => {},
   logWarning = () => {},
+  onError = () => {},
   baseDelayMs = 500,
   maxDelayMs = 15 * 1000,
   jitterRatio = 0.2,
@@ -16,7 +17,7 @@ export function createWorkspaceRefreshLifecycle({
 } = {}) {
   let retryTimer = 0;
   let retryAttempts = 0;
-  let retryInFlight = false;
+  let retryInFlight = null;
   let retryContext = null;
   let disposed = false;
 
@@ -29,6 +30,7 @@ export function createWorkspaceRefreshLifecycle({
     }
     retryAttempts = 0;
     retryContext = null;
+    retryInFlight = null;
   };
 
   const schedule = ({
@@ -53,7 +55,7 @@ export function createWorkspaceRefreshLifecycle({
         generation,
       };
     }
-    if (retryTimer || retryInFlight || navigatorObject?.onLine === false) {
+    if (retryTimer || retryInFlight === retryContext || navigatorObject?.onLine === false) {
       return true;
     }
     const attempt = Math.max(0, Number(retryAttempts || 0));
@@ -68,17 +70,19 @@ export function createWorkspaceRefreshLifecycle({
       if (!context || isInactive() || !isCurrentRequest(context.instanceName, context.generation)) {
         return;
       }
-      retryInFlight = true;
+      retryInFlight = context;
       let retryError = null;
       const attemptBeforeRun = retryAttempts;
       try {
         await runRefresh(context);
+        if (isInactive() || !isCurrentRequest(context.instanceName, context.generation)) return;
         logInfo("[workspace-recovery] refresh succeeded", {
           name: context.instanceName,
           attempts: attemptBeforeRun,
         });
-        clear();
+        if (retryContext === context) clear();
       } catch (error) {
+        if (retryContext !== context || isInactive() || !isCurrentRequest(context.instanceName, context.generation)) return;
         retryError = error;
         retryAttempts = Math.min(maxAttempts, retryAttempts + 1);
         logWarning("[workspace-recovery] refresh failed", {
@@ -86,8 +90,13 @@ export function createWorkspaceRefreshLifecycle({
           attempt: retryAttempts,
           error: error?.message || String(error),
         });
+        if (error?.agentProtocolUpdateRequired === true || error?.retryable === false) {
+          clear();
+          if (error?.agentProtocolUpdateRequired !== true) onError(error);
+          return;
+        }
       } finally {
-        retryInFlight = false;
+        if (retryInFlight === context) retryInFlight = null;
       }
       if (!disposed && retryError && retryContext === context) {
         schedule(context);
@@ -118,7 +127,7 @@ export function createWorkspaceRefreshLifecycle({
     getAttempts: () => retryAttempts,
     getContext: () => retryContext ? { ...retryContext } : null,
     isDisposed: () => disposed,
-    isInFlight: () => retryInFlight,
+    isInFlight: () => retryInFlight !== null,
     resume,
     schedule,
   });

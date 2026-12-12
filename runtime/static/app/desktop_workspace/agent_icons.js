@@ -7,9 +7,11 @@ import goose from "./agent_icons/goose.svg?url";
 import amp from "./agent_icons/amp.svg?url";
 import qwen from "./agent_icons/qwen-code.svg?url";
 import antigravity from "./agent_icons/antigravity-cli.svg?url";
+import grok from "./agent_icons/grok.svg?url";
+import { isNodeExecutable } from "./tool_icons.js";
 import { isCodexTerminalIdentity } from "../../terminal/tui_adapters/codex/index.js";
 
-// Keep the catalog and vector sources aligned with native AgentIcons.
+// Keep shared marks aligned with native AgentIcons.
 const agents = new Map([
   ["codex", { name: "Codex", icon: codex }],
   ["claude-code", { name: "Claude Code", icon: claude }],
@@ -20,9 +22,12 @@ const agents = new Map([
   ["amp", { name: "Amp", icon: amp }],
   ["qwen-code", { name: "Qwen Code", icon: qwen }],
   ["antigravity-cli", { name: "Antigravity CLI", icon: antigravity }],
+  ["grok", { name: "Grok", icon: grok }],
 ]);
 const aliases = new Map([
-  ["claude", "claude-code"], ["qwen", "qwen-code"], ["agy", "antigravity-cli"],
+  ["claude", "claude-code"], ["qwen", "qwen-code"],
+  ["agy", "antigravity-cli"], ["antigravity", "antigravity-cli"],
+  ["grok-build", "grok"], ["grok-cli", "grok"], ["xai-grok-pager", "grok"],
 ]);
 const packages = [
   ["codex", "@openai/codex"], ["claude-code", "@anthropic-ai/claude-code"],
@@ -31,11 +36,13 @@ const packages = [
 ];
 
 export function desktopAgentIdentity(pane) {
+  const reported = agents.get(aliases.get(pane.agentId) || pane.agentId);
+  if (reported) return reported;
   if (isCodexTerminalIdentity(pane)) return agents.get("codex");
-  const unquote = (value) => String(value || "").replace(/^(["'])(.*)\1$/, "$2");
+  const unquote = (value) => String(value || "").trim().replace(/^(["'])(.*)\1$/, "$2");
   const tokens = (String(pane.processCommandLine || "").match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []).map(unquote);
   const command = unquote(pane.command || tokens[0]).replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
-  if (["node", "nodejs", "bun", "deno"].includes(command)) {
+  if (isNodeExecutable(command) || ["bun", "deno"].includes(command)) {
     // Match the actual script's package, never arbitrary command arguments or OSC titles.
     const script = String(tokens[1] || "").replace(/\\/g, "/");
     const match = packages.find(([, name]) => script.includes(`/node_modules/${name}/`));

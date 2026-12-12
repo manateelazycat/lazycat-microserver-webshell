@@ -28,6 +28,7 @@ export function createTerminalOverviewController({
   closeTab = noop,
   canReorderTabs = () => false,
   reorderTab = async () => {},
+  onTouchReorderStart = () => {},
   showToast = noop,
   measureTask = (_name, task) => task(),
 } = {}) {
@@ -405,6 +406,7 @@ export function createTerminalOverviewController({
         { capture: true, passive: false },
       );
     }
+    if (state.pointerType === "touch") onTouchReorderStart();
   };
 
   const findTabOverviewPlaceholderTarget = (state) => {

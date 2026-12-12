@@ -46,38 +46,40 @@ type Store struct {
 }
 
 type State struct {
-	TerminalFontID                 string               `json:"terminal_font_id"`
-	TerminalCursorStyle            string               `json:"terminal_cursor_style"`
-	TerminalSymbolFont             *SymbolDescriptor    `json:"terminal_symbol_font,omitempty"`
-	TerminalScrollback             int                  `json:"terminal_scrollback"`
-	TerminalLineHeightPercent      int                  `json:"terminal_line_height_percent"`
-	DesktopMouseClipboardEnabled   bool                 `json:"desktop_mouse_clipboard_enabled"`
-	DesktopShortcutsBarEnabled     bool                 `json:"desktop_shortcuts_bar_enabled"`
-	RestartWorkspaceRestoreEnabled bool                 `json:"restart_workspace_restore_enabled"`
-	MobilePreInputEnabled          bool                 `json:"mobile_pre_input_enabled"`
-	MobilePixelScrollEnabled       bool                 `json:"mobile_pixel_scroll_enabled"`
-	MobileDoubleTapReminderEnabled bool                 `json:"mobile_double_tap_reminder_enabled"`
-	MobileShortcuts                MobileShortcutRows   `json:"mobile_shortcuts"`
-	DesktopShortcuts               *DesktopShortcutList `json:"desktop_shortcuts,omitempty"`
-	Fonts                          []Descriptor         `json:"fonts"`
+	TerminalFontID                 string                           `json:"terminal_font_id"`
+	TerminalCursorStyle            string                           `json:"terminal_cursor_style"`
+	TerminalSymbolFont             *SymbolDescriptor                `json:"terminal_symbol_font,omitempty"`
+	TerminalScrollback             int                              `json:"terminal_scrollback"`
+	TerminalLineHeightPercent      int                              `json:"terminal_line_height_percent"`
+	DesktopMouseClipboardEnabled   bool                             `json:"desktop_mouse_clipboard_enabled"`
+	DesktopShortcutsBarEnabled     bool                             `json:"desktop_shortcuts_bar_enabled"`
+	RestartWorkspaceRestoreEnabled bool                             `json:"restart_workspace_restore_enabled"`
+	MobilePreInputEnabled          bool                             `json:"mobile_pre_input_enabled"`
+	MobilePixelScrollEnabled       bool                             `json:"mobile_pixel_scroll_enabled"`
+	MobileDoubleTapReminderEnabled bool                             `json:"mobile_double_tap_reminder_enabled"`
+	MobileShortcuts                MobileShortcutRows               `json:"mobile_shortcuts"`
+	DesktopShortcutPresets         map[string]DesktopShortcutPreset `json:"desktop_shortcut_presets,omitempty"`
+	DesktopShortcuts               *DesktopShortcutList             `json:"desktop_shortcuts,omitempty"`
+	Fonts                          []Descriptor                     `json:"fonts"`
 }
 
 type Settings struct {
-	TerminalFontID                 string               `json:"terminal_font_id"`
-	TerminalCursorStyle            string               `json:"terminal_cursor_style"`
-	TerminalFontSystemDefault      bool                 `json:"terminal_font_system_default,omitempty"`
-	TerminalScrollback             int                  `json:"terminal_scrollback"`
-	TerminalLineHeightPercent      int                  `json:"terminal_line_height_percent"`
-	DesktopMouseClipboardEnabled   *bool                `json:"desktop_mouse_clipboard_enabled,omitempty"`
-	DesktopShortcutsBarEnabled     *bool                `json:"desktop_shortcuts_bar_enabled,omitempty"`
-	RestartWorkspaceRestoreEnabled *bool                `json:"restart_workspace_restore_enabled,omitempty"`
-	RestartWorkspaceRestoreEpoch   string               `json:"restart_workspace_restore_epoch,omitempty"`
-	MobilePreInputEnabled          bool                 `json:"mobile_pre_input_enabled,omitempty"`
-	MobilePixelScrollEnabled       *bool                `json:"mobile_pixel_scroll_enabled,omitempty"`
-	MobileDoubleTapReminderEnabled *bool                `json:"mobile_double_tap_reminder_enabled,omitempty"`
-	MobileShortcuts                *MobileShortcutRows  `json:"mobile_shortcuts,omitempty"`
-	DesktopShortcuts               *DesktopShortcutList `json:"desktop_shortcuts"`
-	DeletedBuiltinFontIDs          []string             `json:"deleted_builtin_font_ids,omitempty"`
+	TerminalFontID                 string                           `json:"terminal_font_id"`
+	TerminalCursorStyle            string                           `json:"terminal_cursor_style"`
+	TerminalFontSystemDefault      bool                             `json:"terminal_font_system_default,omitempty"`
+	TerminalScrollback             int                              `json:"terminal_scrollback"`
+	TerminalLineHeightPercent      int                              `json:"terminal_line_height_percent"`
+	DesktopMouseClipboardEnabled   *bool                            `json:"desktop_mouse_clipboard_enabled,omitempty"`
+	DesktopShortcutsBarEnabled     *bool                            `json:"desktop_shortcuts_bar_enabled,omitempty"`
+	RestartWorkspaceRestoreEnabled *bool                            `json:"restart_workspace_restore_enabled,omitempty"`
+	RestartWorkspaceRestoreEpoch   string                           `json:"restart_workspace_restore_epoch,omitempty"`
+	MobilePreInputEnabled          bool                             `json:"mobile_pre_input_enabled,omitempty"`
+	MobilePixelScrollEnabled       *bool                            `json:"mobile_pixel_scroll_enabled,omitempty"`
+	MobileDoubleTapReminderEnabled *bool                            `json:"mobile_double_tap_reminder_enabled,omitempty"`
+	MobileShortcuts                *MobileShortcutRows              `json:"mobile_shortcuts,omitempty"`
+	DesktopShortcutPresets         map[string]DesktopShortcutPreset `json:"desktop_shortcut_presets,omitempty"`
+	DesktopShortcuts               *DesktopShortcutList             `json:"desktop_shortcuts"`
+	DeletedBuiltinFontIDs          []string                         `json:"deleted_builtin_font_ids,omitempty"`
 }
 
 type MobileShortcutRows [][]MobileShortcut
@@ -98,6 +100,13 @@ type MobileShortcutModifiers struct {
 	Ctrl  bool `json:"ctrl,omitempty"`
 	Alt   bool `json:"alt,omitempty"`
 	Shift bool `json:"shift,omitempty"`
+}
+
+// DesktopShortcutPreset is a saved Web shortcut configuration. Built-in
+// presets have fixed names and live in the client until they are customized.
+type DesktopShortcutPreset struct {
+	Name      string              `json:"name,omitempty"`
+	Shortcuts DesktopShortcutList `json:"shortcuts"`
 }
 
 type DesktopShortcutList []DesktopShortcut
@@ -297,33 +306,40 @@ var allowedMobileShortcutActions = map[string]bool{
 
 var allowedDesktopShortcutActions = func() map[string]bool {
 	actions := map[string]bool{
-		"fullscreen":           true,
-		"new_tab":              true,
-		"close_tab":            true,
-		"close_other_tabs":     true,
-		"rename_tab":           true,
-		"next_tab":             true,
-		"previous_tab":         true,
-		"last_tab":             true,
-		"move_tab_to_first":    true,
-		"move_tab_left":        true,
-		"move_tab_right":       true,
-		"move_tab_to_last":     true,
-		"vertical_split":       true,
-		"horizontal_split":     true,
-		"select_up":            true,
-		"select_down":          true,
-		"select_left":          true,
-		"select_right":         true,
-		"close_pane":           true,
-		"theme":                true,
-		"switch_container":     true,
-		"copy_terminal":        true,
-		"paste_terminal":       true,
-		"search_terminal":      true,
-		"select_all_terminal":  true,
-		"attachment_clipboard": true,
-		"attachment_file":      true,
+		"fullscreen":                true,
+		"new_tab":                   true,
+		"close_tab":                 true,
+		"close_other_tabs":          true,
+		"rename_tab":                true,
+		"next_tab":                  true,
+		"previous_tab":              true,
+		"last_tab":                  true,
+		"swap_tab":                  true,
+		"move_pane_up":              true,
+		"move_pane_down":            true,
+		"move_pane_left":            true,
+		"move_pane_right":           true,
+		"move_pane_to_tab":          true,
+		"move_pane_to_existing_tab": true,
+		"move_tab_to_first":         true,
+		"move_tab_left":             true,
+		"move_tab_right":            true,
+		"move_tab_to_last":          true,
+		"vertical_split":            true,
+		"horizontal_split":          true,
+		"select_up":                 true,
+		"select_down":               true,
+		"select_left":               true,
+		"select_right":              true,
+		"close_pane":                true,
+		"theme":                     true,
+		"switch_container":          true,
+		"copy_terminal":             true,
+		"paste_terminal":            true,
+		"search_terminal":           true,
+		"select_all_terminal":       true,
+		"attachment_clipboard":      true,
+		"attachment_file":           true,
 	}
 	for i := 1; i <= 9; i++ {
 		actions[fmt.Sprintf("tab_%d", i)] = true
@@ -382,6 +398,7 @@ func (s Store) State() (State, error) {
 		MobileDoubleTapReminderEnabled: mobileDoubleTapReminderEnabled(settings),
 		MobileShortcuts:                effectiveMobileShortcuts(settings),
 		DesktopShortcuts:               effectiveDesktopShortcuts(settings),
+		DesktopShortcutPresets:         settings.DesktopShortcutPresets,
 		Fonts:                          fonts,
 	}, nil
 }
@@ -1186,6 +1203,59 @@ func validMobileShortcutInputKey(key string) bool {
 	return r >= 0x20 && r != 0x7f
 }
 
+func isCustomDesktopShortcutPresetID(id string) bool {
+	return strings.HasPrefix(id, "custom-") && desktopShortcutIDPattern.MatchString(id)
+}
+
+// DeleteDesktopShortcutPreset removes one custom preset under the settings lock.
+func (s *Settings) DeleteDesktopShortcutPreset(id string) error {
+	if !isCustomDesktopShortcutPresetID(id) {
+		return fmt.Errorf("%w: only custom desktop shortcut presets can be deleted", ErrBadRequest)
+	}
+	delete(s.DesktopShortcutPresets, id)
+	return nil
+}
+
+// UpdateDesktopShortcutPreset applies a change to one preset. The caller
+// must hold the settings lock across reading, updating and writing Settings.
+func (s *Settings) UpdateDesktopShortcutPreset(id string, preset DesktopShortcutPreset) error {
+	builtin := id == "macos" || id == "linux"
+	if !builtin && !isCustomDesktopShortcutPresetID(id) {
+		return fmt.Errorf("%w: invalid desktop shortcut preset id", ErrBadRequest)
+	}
+	if builtin && preset.Shortcuts == nil {
+		delete(s.DesktopShortcutPresets, id)
+		return nil
+	}
+	preset.Name = strings.TrimSpace(preset.Name)
+	if builtin {
+		preset.Name = ""
+	} else if n := utf8.RuneCountInString(preset.Name); n < 1 || n > 32 || preset.Shortcuts == nil {
+		return fmt.Errorf("%w: invalid desktop shortcut preset name or bindings", ErrBadRequest)
+	}
+	if _, exists := s.DesktopShortcutPresets[id]; !exists && !builtin {
+		count := 0
+		for savedID := range s.DesktopShortcutPresets {
+			if strings.HasPrefix(savedID, "custom-") {
+				count++
+			}
+		}
+		if count >= 32 {
+			return fmt.Errorf("%w: too many desktop shortcut presets", ErrBadRequest)
+		}
+	}
+	shortcuts, err := normalizeDesktopShortcuts(preset.Shortcuts)
+	if err != nil {
+		return err
+	}
+	preset.Shortcuts = shortcuts
+	if s.DesktopShortcutPresets == nil {
+		s.DesktopShortcutPresets = make(map[string]DesktopShortcutPreset)
+	}
+	s.DesktopShortcutPresets[id] = preset
+	return nil
+}
+
 func normalizeDesktopShortcuts(list DesktopShortcutList) (DesktopShortcutList, error) {
 	if list == nil {
 		return nil, nil
@@ -1304,8 +1374,16 @@ func normalizeDesktopShortcutToken(token string) string {
 		return "shift"
 	case "alt", "option":
 		return "alt"
-	case "meta", "command", "cmd", "super":
+	case "meta", "command", "cmd", "super", "win", "windows", "⌘":
 		return "super"
+	case "up", "arrowup", "arrow_up", "↑":
+		return "up"
+	case "down", "arrowdown", "arrow_down", "↓":
+		return "down"
+	case "left", "arrowleft", "arrow_left", "←":
+		return "left"
+	case "right", "arrowright", "arrow_right", "→":
+		return "right"
 	case "pageup":
 		return "page_up"
 	case "pagedown":

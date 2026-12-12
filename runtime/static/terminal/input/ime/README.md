@@ -10,7 +10,7 @@
 
 应用层只能从 `terminal/input/index.js` 导入 `createTerminalIMEController()`、lifecycle 和纯模型；`terminal/input/ime/index.js` 只作为 input 模块内部的子域入口。controller 是 composition、textarea、主动聚焦、native delete、paste 去重和 touch claim 的唯一 owner；lifecycle 独占 session listener、RAF 和 timer，并在 pane close/dispose 后拒绝迟到 callback。`installSession()` 幂等，pane close 和页面 dispose 后不接受迟到输入。
 
-移动端双击由本 controller 按事件时间戳统一识别，保留 320ms、8px 和 16px 的既有阈值，不增加单次按住时长的键盘门槛。选择逻辑认领的长按、滚动、多指和取消手势会清理本组点击历史。有效请求同步聚焦当前已挂载 textarea，不再经过 600ms 聚焦许可；system 恢复仍不得替后台终端取得焦点。
+移动端双击由本 controller 按事件时间戳统一识别，保留 320ms、8px 和 16px 的既有阈值。键盘收起时的普通轻点在双击判定窗口结束后申请终端尺寸。双击展开和单击收起键盘只处理输入焦点。选择逻辑认领的长按、滚动、多指和取消手势会清理本组点击历史。有效的键盘请求同步聚焦当前已挂载 textarea。
 
 资源创建阶段禁止 Ghostty 初始化抢焦，并通过 `focusOnClick: false` 禁止包装层内置的单击/触摸聚焦；仅覆盖 `term.focus` 无法阻止包装层直接聚焦 textarea。该选项不能禁用触摸滚动：host 的具名 touchstart/move/end/cancel、惯性和滚动条仍由维护在 `ghostty-web/lib/` 的包装层提供，IME 只接管焦点与手势认领。host 不再作为可编辑或可聚焦节点。桌面 pointer 聚焦、触摸双击展开和单击收起统一由 IME 处理，不能在 shell 捕获阶段失焦后又被 Canvas 重新聚焦。IME 保留可用的 Ghostty 滚动收尾；真正失焦才通知 viewport 恢复，新请求取消旧恢复、惯性及选择/TUI 的待处理触摸任务。
 
@@ -20,7 +20,7 @@ Android 默认依赖同步 focus；VirtualKeyboard.show 仅在已有 manual poli
 
 诊断模块 `keyboard_diagnostics.js` 在触摸设备记录 `[键盘诊断 kbd-v4-stable-input-…]`：初始化、document 与 pane 触摸及兼容鼠标事件、双击判定、focus/blur 和延迟视口快照。通过注入的日志入口使用 `retainWhenDisabled`，即使错误日志窗口未打开也保留记录，可在日志窗口复制。同步路径只收集状态，布局测量在后续 timer 中执行，事件每 400ms 批量写入（每批最多 100 条，溢出计数），遵守错误日志的 200 条批次保留上限。页面销毁清理监听器及定时器。不会采集输入值、终端输出或选区文本；DOM focus 不代表原生键盘已经显示。
 
-焦点交接仅在 document 未聚焦、未识别为双击、无滚动且事件尚未取消时，尝试保留单次轻触的默认行为；Ghostty 包装器只结束滚动状态，不取消该 touchend。shell 捕获对应的兼容 mousedown/mouseup/click，只 stopImmediatePropagation，不 preventDefault，避免 Ghostty 单击聚焦或重复鼠标输入，同时允许浏览器默认聚焦。匹配限于同终端、16px 内、1000ms 内的可信左键事件，排除明确的物理鼠标来源，并在物理鼠标 pointerdown 或匹配 click 后清理；该窗口仅用于兼容鼠标事件匹配，不是键盘许可。诊断事件包括 tap.page-default-offered/host/mouse 和 tap.preserve-default-queried。Grok 延迟点击和 fullscreen TUI 必须尊重 `shouldPreserveTouchDefault(event)`，不得取消 IME 已放行的第一下页面焦点交接。
+焦点交接仅在 document 未聚焦、未识别为双击、无滚动且事件尚未取消时，尝试保留单次轻触的默认行为；Ghostty 包装器只结束滚动状态，不取消该 touchend。shell 捕获对应的兼容 mousedown/mouseup/click，只 stopImmediatePropagation，不 preventDefault，避免 Ghostty 单击聚焦或重复鼠标输入，同时允许浏览器默认聚焦。匹配限于同终端、16px 内、1000ms 内的可信左键事件，排除明确的物理鼠标来源，并在物理鼠标 pointerdown 或匹配 click 后清理；该窗口仅用于兼容鼠标事件匹配，不是键盘许可。诊断事件包括 tap.page-default-offered/host/mouse 和 tap.preserve-default-queried。通用 TUI 触控必须尊重 `shouldPreserveTouchDefault(event)`，不得取消 IME 已放行的第一下页面焦点交接。
 
 候选确认后的短暂去重只过滤重复的候选文本，不过滤独立空格事件。Android 豆包输入法用回车确认英文候选后，后续空格继续发送给终端；用空格确认时保留候选提交中已有的空格。
 

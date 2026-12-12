@@ -34,30 +34,27 @@ Controller 的主要公开 API：
 - 主题 catalog 与 active theme。
 - localStorage key 和 catalog request generation/AbortController。
 - picker 打开后的 focus timer。
-- 自定义滚动条 RAF、drag pointer、thumb offset 和 hover 状态。
 - 移动端边缘滑动状态。
-- 设置页主题滚动条 hide timer。
 - lifecycle、start 和 dispose 状态。
 
-`appearance_view.js` 只缓存本模块 DOM 引用并执行同步 DOM 适配；`theme_preview.js` 只测量和绘制 Canvas；`theme_model.js` 只执行主题归一化、复制与颜色转换；它们都不能成为业务状态 owner。
+`appearance_view.js` 缓存本模块 DOM 引用并接入 `ui/overlay_scrollbar.js`。主题选择器、设置页主题列表和桌面侧栏共用悬浮滚动条，交互状态由该组件维护。`theme_preview.js` 只测量和绘制 Canvas，`theme_model.js` 只执行主题归一化、复制与颜色转换。
 
 ## 生命周期与清理
 
-`start()` 只注册一次 picker、两个主题列表、设置主题滚动、touch、pointer 和 window drag listener，并渲染当前 fallback/stored theme。`load()` 使用版本化模块 URL 解析同目录 `themes.json`，成功后原子替换 catalog；失败保留内置 fallback。
+`start()` 只注册一次 picker、主题列表点击和边缘滑动监听，并渲染当前主题。`load()` 使用版本化模块 URL 解析同目录 `themes.json`，成功后原子替换 catalog，失败时保留内置 fallback。
 
-`closePicker()` 会取消迟到 focus、结束 drag、清理 hover/edge swipe 并同步滚动条。`dispose()` 会：
+`closePicker()` 取消迟到的聚焦、清除边缘滑动状态并重置选择器滚动条。`dispose()` 会：
 
 - abort catalog 请求并递增 generation。
 - 移除全部模块 listener。
-- 取消 focus timer、scroll hide timer 和 scrollbar RAF。
-- 关闭 picker，结束 drag 并清理 DOM transient class。
+- 取消聚焦定时器，关闭选择器，销毁两处滚动条及其监听和拖拽状态。
 - 拒绝 dispose 后的主题提交和迟到 catalog 结果。
 
 ## 文件清单
 
 - `index.js`：唯一公开入口。
 - `appearance_controller.js`：主题状态、模块编排、generation、公开 API 和资源清理。
-- `appearance_lifecycle.js`：picker、列表、scroll、touch、pointer 和 window listener 的注册与移除。
+- `appearance_lifecycle.js`：选择器、主题列表和边缘滑动监听的注册与移除。
 - `appearance_view.js`：主题 DOM、CSS variables、浏览器 theme-color、列表和滚动条适配。
 - `theme_catalog.js`：内置 fallback catalog、版本化 `themes.json` URL 和可取消 loader。
 - `theme_model.js`：主题复制、选择、归一化和终端颜色纯函数。
@@ -67,7 +64,7 @@ Controller 的主要公开 API：
 
 ## 依赖方向与回归
 
-模块只依赖浏览器标准 API 和自身文件。外部通过回调提供弹层互斥、移动布局判断、picker backdrop 后的 pane 聚焦和终端主题应用；模块不得反向导入 diagnostics、devices、instances、settings、workspace 或 terminal 实现。
+模块依赖浏览器标准 API、自身文件与公用悬浮滚动条组件。外部通过回调提供弹层互斥、移动布局判断、picker backdrop 后的 pane 聚焦和终端主题应用，模块不得反向导入 diagnostics、devices、instances、settings、workspace 或 terminal 实现。
 
 相关 guard：
 

@@ -12,19 +12,27 @@ import (
 	"strings"
 )
 
+type desktopShortcutPresetPatch struct {
+	ID              string `json:"id"`
+	Delete          bool   `json:"delete"`
+	RequireExisting bool   `json:"require_existing"`
+	fonts.DesktopShortcutPreset
+}
+
 type settingsPatch struct {
-	TerminalFontID                 optionalString           `json:"terminal_font_id"`
-	TerminalCursorStyle            optionalString           `json:"terminal_cursor_style"`
-	TerminalScrollback             optionalInt              `json:"terminal_scrollback"`
-	TerminalLineHeightPercent      optionalInt              `json:"terminal_line_height_percent"`
-	DesktopMouseClipboardEnabled   optionalBool             `json:"desktop_mouse_clipboard_enabled"`
-	DesktopShortcutsBarEnabled     optionalBool             `json:"desktop_shortcuts_bar_enabled"`
-	RestartWorkspaceRestoreEnabled optionalBool             `json:"restart_workspace_restore_enabled"`
-	MobilePreInputEnabled          optionalBool             `json:"mobile_pre_input_enabled"`
-	MobilePixelScrollEnabled       optionalBool             `json:"mobile_pixel_scroll_enabled"`
-	MobileDoubleTapReminderEnabled optionalBool             `json:"mobile_double_tap_reminder_enabled"`
-	MobileShortcuts                optionalMobileShortcuts  `json:"mobile_shortcuts"`
-	DesktopShortcuts               optionalDesktopShortcuts `json:"desktop_shortcuts"`
+	DesktopShortcutPreset          *desktopShortcutPresetPatch `json:"desktop_shortcut_preset"`
+	TerminalFontID                 optionalString              `json:"terminal_font_id"`
+	TerminalCursorStyle            optionalString              `json:"terminal_cursor_style"`
+	TerminalScrollback             optionalInt                 `json:"terminal_scrollback"`
+	TerminalLineHeightPercent      optionalInt                 `json:"terminal_line_height_percent"`
+	DesktopMouseClipboardEnabled   optionalBool                `json:"desktop_mouse_clipboard_enabled"`
+	DesktopShortcutsBarEnabled     optionalBool                `json:"desktop_shortcuts_bar_enabled"`
+	RestartWorkspaceRestoreEnabled optionalBool                `json:"restart_workspace_restore_enabled"`
+	MobilePreInputEnabled          optionalBool                `json:"mobile_pre_input_enabled"`
+	MobilePixelScrollEnabled       optionalBool                `json:"mobile_pixel_scroll_enabled"`
+	MobileDoubleTapReminderEnabled optionalBool                `json:"mobile_double_tap_reminder_enabled"`
+	MobileShortcuts                optionalMobileShortcuts     `json:"mobile_shortcuts"`
+	DesktopShortcuts               optionalDesktopShortcuts    `json:"desktop_shortcuts"`
 }
 
 type optionalString struct {
@@ -233,6 +241,18 @@ func (s *pluginServer) handleSettings(w http.ResponseWriter, r *http.Request) {
 					settings.DesktopShortcuts = nil
 				} else {
 					settings.DesktopShortcuts = &payload.DesktopShortcuts.Value
+				}
+			}
+			if err == nil && payload.DesktopShortcutPreset != nil {
+				preset := payload.DesktopShortcutPreset
+				_, exists := settings.DesktopShortcutPresets[preset.ID]
+				switch {
+				case preset.Delete:
+					err = settings.DeleteDesktopShortcutPreset(preset.ID)
+				case preset.RequireExisting && !exists:
+					err = os.ErrNotExist
+				default:
+					err = settings.UpdateDesktopShortcutPreset(preset.ID, preset.DesktopShortcutPreset)
 				}
 			}
 			if err == nil {

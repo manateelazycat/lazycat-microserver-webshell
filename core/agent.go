@@ -67,7 +67,15 @@ const (
 	// v56 merges Ghostty 1.4 snapshots and agent identity with the distributed runtime.
 	// v57 follows the PTY helper relocation into hportal misc/cli; wire and snapshot formats stay unchanged.
 	// v58 enables official Ghostty Kitty rendering and ordered core-owned query replies.
-	AgentProtocolVersion = "lcmd-webshell-agent-v58"
+	// v59 recognizes CLI entrypoints and Redis multi-call binaries in Linux foreground metadata.
+	// v60 binds shared PTY geometry to a pointer takeover on the attached connection.
+	// v61 isolates Agent maintenance from login profiles and separates diagnostics from receipts.
+	// v62 adds optional authenticated macOS IPC for physical terminal queues.
+	// v63 scans generated terminal echoes by chunk during sustained PTY output.
+	// v64 reduces checkpoint compilation's loop-check overhead on amd64 and arm64.
+	// v65 reports container directory permission errors in the Provider.
+	// v66 can move a live pane to an existing tab in the same workspace.
+	AgentProtocolVersion = "lcmd-webshell-agent-v71"
 
 	agentFrameBinary         = byte('B')
 	AgentFrameText           = byte('T')

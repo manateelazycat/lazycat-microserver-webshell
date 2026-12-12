@@ -25,6 +25,8 @@ export function createWorkspaceTabController({
   refreshAndConfirmClose = () => Promise.resolve(true),
   targetPanesFromTab = (tab) => Array.from(tab?.panes?.values?.() || []),
   postWorkspaceAction = () => Promise.resolve(false),
+  refreshWorkspace = () => Promise.resolve(null),
+  translate = (message) => message,
   destroyCachedSession = () => Promise.resolve(false),
   promptRename = () => Promise.resolve(null),
   commitTabRename = () => Promise.resolve(false),
@@ -96,8 +98,31 @@ export function createWorkspaceTabController({
       return false;
     }
     if (!isApplyingWorkspaceState()) {
+      const originalPaneIds = new Set(tab.panes.keys());
+      const splitIsPresent = (node) => {
+        if (node?.type !== "split") return false;
+        const [source, sibling] = node.children || [];
+        return (node.direction === direction && source?.paneId === paneId
+          && collectPaneIds(sibling).some((id) => !originalPaneIds.has(id)))
+          || node.children?.some(splitIsPresent);
+      };
       postWorkspaceAction("split_pane", { tab_id: tabId, pane_id: paneId, direction })
-        .catch((error) => showToast(error.message));
+        .catch(async (error) => {
+          const current = () => !disposed && tabs.get(tabId) === tab;
+          if (!current()) return;
+          if (error?.retryable !== true) {
+            showToast(error.message);
+            return;
+          }
+          // A response can be lost after the split is committed. Read the
+          // workspace instead of sending a second split.
+          if (splitIsPresent(tab.layout)) return;
+          const state = await refreshWorkspace({ preserveLocalState: true }).catch(() => null);
+          const layout = state?.tabs?.find((item) => item.id === tabId)?.layout;
+          if (current() && !splitIsPresent(layout) && !splitIsPresent(tab.layout)) {
+            showToast(translate("未能确认分屏是否创建，请查看当前布局。"));
+          }
+        });
       return true;
     }
     const session = createPaneSession(tab, getActiveName());
@@ -315,6 +340,12 @@ export function createWorkspaceTabController({
     disposePane,
     isDisposed: () => disposed,
     movePaneToNewTab,
+    movePaneToExistingTab(tabId, paneId, targetTabId) {
+      if (disposed || tabId === targetTabId || !tabs.get(tabId)?.panes.has(paneId) || !tabs.has(targetTabId)) return false;
+      return postWorkspaceAction("move_pane_to_existing_tab", {
+        tab_id: tabId, pane_id: paneId, target_tab_id: targetTabId,
+      });
+    },
     moveTab,
     recreateTabButton,
     renameTab,

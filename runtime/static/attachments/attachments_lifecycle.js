@@ -1,4 +1,4 @@
-export function createAttachmentsLifecycle({ elements = {}, handlers = {} } = {}) {
+export function createAttachmentsLifecycle({ windowObject = globalThis.window, elements = {}, handlers = {} } = {}) {
   const listeners = [];
   let started = false;
   let disposed = false;
@@ -27,10 +27,18 @@ export function createAttachmentsLifecycle({ elements = {}, handlers = {} } = {}
       }
       started = true;
       listen(elements.toggle, "click", handlers.onOpenDialog);
-      listen(elements.dialogClose, "click", handlers.onCloseDialog);
       listen(elements.dialogBackdrop, "click", handlers.onDialogBackdrop);
+      listen(elements.dialogPanel, "keydown", handlers.onDialogKeydown);
+      listen(windowObject, "resize", handlers.onResize);
+      listen(windowObject?.visualViewport, "resize", handlers.onResize);
+      listen(windowObject?.visualViewport, "scroll", handlers.onResize);
       listen(elements.clipboardButton, "click", handlers.onImportClipboard);
       listen(elements.fileButton, "click", handlers.onSelectFiles);
+      listen(elements.uploadLibrary, "click", handlers.onChooseUploadLibrary);
+      listen(elements.uploadCamera, "click", handlers.onChooseUploadCamera);
+      listen(elements.uploadBrowse, "click", handlers.onChooseUploadBrowse);
+      listen(elements.capturePhoto, "click", handlers.onCapturePhoto);
+      listen(elements.captureVideo, "click", handlers.onCaptureVideo);
       listen(elements.browserButton, "click", handlers.onOpenBrowser);
       listen(elements.browserClose, "click", handlers.onCloseBrowser);
       listen(elements.browserCancel, "click", handlers.onCloseBrowser);

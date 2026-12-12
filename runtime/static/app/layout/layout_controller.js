@@ -20,7 +20,7 @@ export function createAppLayoutController({
   getTabs = () => [],
   closeMobileActionSheet = noop,
   closeMobileCloseConfirm = noop,
-  closeMobileCustomSelect = noop,
+  closeCustomSelect = noop,
   hideSelection = noop,
   handleViewportLayoutChange = noop,
   resizeActiveTabForCurrentDevice = noop,
@@ -61,7 +61,6 @@ export function createAppLayoutController({
   const isDesktopShortcutBarLayout = () => getDesktopShortcutsBarEnabled() === true && !isTouchShortcutLayout();
   const isTouchSelectionLayout = () => isMobileLayout() || isTouchShortcutLayout();
   const requiresTouchKeyboardDoubleTap = () => isTouchShortcutLayout();
-  const isMobileCustomSelectLayout = () => isMobileLayout() || isTouchShortcutLayout();
 
   const syncResponsiveLayout = ({ force = false } = {}) => {
     if (disposed) {
@@ -77,7 +76,7 @@ export function createAppLayoutController({
     previousLayout = { active, mobile, touch };
     closeMobileActionSheet();
     closeMobileCloseConfirm(false);
-    closeMobileCustomSelect();
+    closeCustomSelect();
     hideSelection();
     handleHostLayoutChange();
     for (const tab of getTabs()) syncTabMobilePixelScroll(tab);
@@ -130,7 +129,6 @@ export function createAppLayoutController({
     isDisposed: () => disposed,
     isDesktopShortcutBarLayout,
     isForcePCModeActive,
-    isMobileCustomSelectLayout,
     isMobileLayout,
     isTouchSelectionLayout,
     isTouchShortcutLayout,

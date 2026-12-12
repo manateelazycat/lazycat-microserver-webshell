@@ -240,9 +240,9 @@ export function createDiagnosticsController({
       const text = await getText();
       if (disposed) return;
       if (!text) { showToast("暂无可下载的日志。"); return; }
-      logDownload.download(kind, text);
+      await logDownload.download(kind, text);
     } catch {
-      showToast("下载日志失败。");
+      if (!disposed) showToast("下载日志失败。");
     }
   };
 

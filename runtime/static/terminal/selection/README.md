@@ -31,7 +31,7 @@ TUI adapter 和 mouse protocol 只能调用 controller 的 `cellFromPoint()`、`
 
 ## 生命周期与清理
 
-`start()` 幂等安装选择工具栏 listener。`installSession()` 必须位于输入 focus 安装之后、Claude/opencode/herdr/pi 专用触摸适配器和通用 mouse tracking 之前，以保持 iOS 同步双击 focus 与 TUI 手势所有权顺序。
+`start()` 幂等安装选择工具栏 listener。`installSession()` 必须位于输入 focus 安装之后、通用 TUI 触控和鼠标事件处理 之前，以保持 iOS 同步双击 focus 与 TUI 手势所有权顺序。
 
 每个 session 的 overlay、handle listener、长按 timeout、自动滚动 interval、scroll/selection disposable 和 manager 补丁恢复都由 `disposeSession()` 清理；该方法通过 terminal session lifecycle 注册并可重复调用。`dispose()` 会清理全部 session 与全局资源，后续动作全部拒绝。
 

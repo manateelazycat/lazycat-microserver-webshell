@@ -1,0 +1,55 @@
+.overlay-scroll-viewport {
+  scrollbar-width: none;
+}
+
+.overlay-scroll-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.overlay-scrollbar {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-end: 4px;
+  width: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.overlay-scrollbar.is-visible {
+  opacity: 1;
+}
+
+.overlay-scrollbar-thumb {
+  position: absolute;
+  inset: 0 0 auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.overlay-scrollbar.is-visible .overlay-scrollbar-thumb {
+  pointer-events: auto;
+}
+
+.overlay-scrollbar-thumb::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 1px;
+  width: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chrome-text-muted) 52%, transparent);
+  transition: width 150ms ease, background-color 150ms ease;
+}
+
+.overlay-scrollbar.is-engaged .overlay-scrollbar-thumb::before {
+  width: 5px;
+  background: color-mix(in srgb, var(--chrome-text-muted) 78%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay-scrollbar,
+  .overlay-scrollbar-thumb::before {
+    transition: none;
+  }
+}

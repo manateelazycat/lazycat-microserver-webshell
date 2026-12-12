@@ -4,6 +4,7 @@ export const DEFAULT_TERMINAL_FONT_SIZE = 16;
 export const DEFAULT_TERMINAL_CURSOR_STYLE = "block";
 export const MIN_TERMINAL_FONT_SIZE = 10;
 export const MAX_TERMINAL_FONT_SIZE = 32;
+export const MAX_TERMINAL_HORIZONTAL_PADDING = 64;
 export const DEFAULT_TERMINAL_SCROLLBACK = 5000;
 export const MIN_TERMINAL_SCROLLBACK = 100;
 export const MAX_TERMINAL_SCROLLBACK = 100000;
@@ -84,6 +85,13 @@ const desktopShortcutActionEntries = [
   ["next_tab", "下一个标签"],
   ["previous_tab", "上一个标签"],
   ["last_tab", "最后一个标签"],
+  ["swap_tab", "切换最近两个终端"],
+  ["move_pane_up", "向上移动窗格"],
+  ["move_pane_down", "向下移动窗格"],
+  ["move_pane_left", "向左移动窗格"],
+  ["move_pane_right", "向右移动窗格"],
+  ["move_pane_to_tab", "移动窗格到新会话"],
+  ["move_pane_to_existing_tab", "移动窗格到指定会话"],
   ["move_tab_to_first", "标签移到最前"],
   ["move_tab_left", "标签左移"],
   ["move_tab_right", "标签右移"],
@@ -510,6 +518,21 @@ export function normalizeShortcutKeyToken(token) {
   const aliases = {
     control: "ctrl",
     meta: "super",
+    win: "super",
+    windows: "super",
+    "⌘": "super",
+    arrowup: "up",
+    arrowdown: "down",
+    arrowleft: "left",
+    arrowright: "right",
+    "↑": "up",
+    "↓": "down",
+    "←": "left",
+    "→": "right",
+    arrow_up: "up",
+    arrow_down: "down",
+    arrow_left: "left",
+    arrow_right: "right",
     command: "super",
     cmd: "super",
     option: "alt",
@@ -554,7 +577,11 @@ export function displayShortcut(shortcut, navigatorObject = globalThis.navigator
         case "ctrl": return "Ctrl";
         case "shift": return "Shift";
         case "alt": return isMacPlatform(navigatorObject) ? "Option" : "Alt";
-        case "super": return isMacPlatform(navigatorObject) ? "Command" : "Super";
+        case "super": return "Command";
+        case "up": return "↑";
+        case "down": return "↓";
+        case "left": return "←";
+        case "right": return "→";
         case "page_up": return "PageUp";
         case "page_down": return "PageDown";
         default:
@@ -593,8 +620,10 @@ export function shortcutKeyFromEventCode(event) {
 }
 
 export function getShortcutKeyFromEvent(event, navigatorObject = globalThis.navigator) {
-  let key = normalizeShortcutKeyToken(event?.key);
+  let key = event?.key === " " ? "space" : normalizeShortcutKeyToken(event?.key);
   if (isMacPlatform(navigatorObject) && event?.altKey) {
+    key = shortcutKeyFromEventCode(event) || key;
+  } else if (event?.shiftKey && (event.ctrlKey || event.altKey || event.metaKey) && /^Digit\d$/.test(event.code)) {
     key = shortcutKeyFromEventCode(event) || key;
   }
   if ((!key || key === "process" || Number(event?.keyCode || 0) === 229) && (event?.ctrlKey || event?.altKey || event?.metaKey)) {
@@ -755,6 +784,17 @@ export function readStoredBoolean(storage, key, fallback = false) {
   }
 }
 
+export function readStoredTerminalHorizontalPadding(storage, key) {
+  try {
+    const value = Number(storage?.getItem?.(key));
+    if (Number.isSafeInteger(value) && value >= 0 && value <= MAX_TERMINAL_HORIZONTAL_PADDING) {
+      return value;
+    }
+  } catch (error) {
+  }
+  return 0;
+}
+
 export function buildTerminalFontFamily(selectedFont, symbolFont) {
   const cssString = (value) => `"${String(value || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
   return [
@@ -790,6 +830,7 @@ export function cloneSettingsSnapshot(snapshot) {
     legacyPCLayoutEnabled: snapshot?.legacyPCLayoutEnabled === true,
     mobileShortcuts: cloneMobileShortcutRows(snapshot?.mobileShortcuts),
     desktopShortcuts: cloneDesktopShortcuts(snapshot?.desktopShortcuts),
+    desktopShortcutPresets: normalizeDesktopShortcutPresets(snapshot?.desktopShortcutPresets),
   };
 }
 
@@ -813,7 +854,8 @@ export function normalizeServerSettings(raw, { defaults = createDefaultDesktopSh
     mobilePixelScrollEnabled: raw?.mobile_pixel_scroll_enabled !== false,
     mobileDoubleTapReminderEnabled: raw?.mobile_double_tap_reminder_enabled !== false,
     mobileShortcuts: normalizeMobileShortcutRows(raw?.mobile_shortcuts),
-    desktopShortcuts: normalizeDesktopShortcuts(Array.isArray(raw?.desktop_shortcuts) ? raw.desktop_shortcuts : defaults, defaults),
+    desktopShortcuts: normalizeDesktopShortcuts(raw?.desktop_shortcuts, defaults),
+    desktopShortcutPresets: normalizeDesktopShortcutPresets(raw?.desktop_shortcut_presets),
   };
 }
 
@@ -842,4 +884,98 @@ export function describeMobileShortcut(shortcut) {
   return [modifiers.ctrl ? "Ctrl" : "", modifiers.alt ? "Alt" : "", modifiers.shift ? "Shift" : "", keyLabel]
     .filter(Boolean)
     .join("+");
+}
+
+export const desktopShortcutBuiltinPresets = Object.freeze([
+  { id: "default", name: "默认" },
+  { id: "macos", name: "MacOS" },
+  { id: "linux", name: "Linux" },
+]);
+
+export function normalizeDesktopShortcutPresets(raw) {
+  return Object.fromEntries(Object.entries(raw || {}).flatMap(([id, preset]) => {
+    const builtin = id === "macos" || id === "linux";
+    const name = String(preset?.name || "").trim();
+    if (!Array.isArray(preset?.shortcuts) || (!builtin && (!/^custom-[\w-]+$/.test(id) || !name))) {
+      return [];
+    }
+    return [[id, { name, shortcuts: normalizeDesktopShortcuts(preset.shortcuts, []) }]];
+  }));
+}
+
+export function createDesktopShortcutPresetDefaults(id, navigatorObject) {
+  const defaults = createDefaultDesktopShortcuts(id === "macos" ? { platform: "Mac" } : navigatorObject);
+  if (id === "default") return defaults;
+
+  // Match the native macOS shortcuts, including the alternate session navigation keys.
+  const mac = {
+    fullscreen: "Ctrl + Command + f",
+    close_tab: "Option + q",
+    close_other_tabs: "Command + Option + Shift + w",
+    next_tab: "Option + Down",
+    previous_tab: "Option + Up",
+    close_pane: "Option + w",
+    select_up: "Command + Up",
+    select_down: "Command + Down",
+    select_left: "Command + Left",
+    select_right: "Command + Right",
+    move_pane_up: "Command + Shift + Up",
+    move_pane_down: "Command + Shift + Down",
+    move_pane_left: "Command + Shift + Left",
+    move_pane_right: "Command + Shift + Right",
+  };
+  // Omarchy uses Command for window focus, moving windows and workspace navigation.
+  // Keep those gestures inside the page by using Ctrl+Alt for WebShell.
+  const linux = {
+    fullscreen: "Ctrl + Alt + f",
+    new_tab: "Ctrl + Alt + t",
+    close_tab: "Ctrl + Alt + w",
+    close_other_tabs: "Ctrl + Alt + Shift + w",
+    rename_tab: "Ctrl + Alt + r",
+    next_tab: "Ctrl + Alt + PageDown",
+    previous_tab: "Ctrl + Alt + PageUp",
+    swap_tab: "Ctrl + Alt + Space",
+    last_tab: "Ctrl + Alt + 0",
+    move_tab_to_first: "Ctrl + Alt + Shift + Home",
+    move_tab_left: "Ctrl + Alt + Shift + PageUp",
+    move_tab_right: "Ctrl + Alt + Shift + PageDown",
+    move_tab_to_last: "Ctrl + Alt + Shift + End",
+    vertical_split: "Ctrl + Alt + v",
+    horizontal_split: "Ctrl + Alt + h",
+    select_up: "Ctrl + Alt + Up",
+    select_down: "Ctrl + Alt + Down",
+    select_left: "Ctrl + Alt + Left",
+    select_right: "Ctrl + Alt + Right",
+    move_pane_up: "Ctrl + Alt + Shift + Up",
+    move_pane_down: "Ctrl + Alt + Shift + Down",
+    move_pane_left: "Ctrl + Alt + Shift + Left",
+    move_pane_right: "Ctrl + Alt + Shift + Right",
+    move_pane_to_tab: "Ctrl + Alt + Shift + t",
+    move_pane_to_existing_tab: "Ctrl + Alt + m",
+    close_pane: "Ctrl + Alt + q",
+    theme: "Ctrl + Alt + p",
+    switch_container: "Ctrl + Alt + o",
+    copy_terminal: "Ctrl + Shift + c",
+    paste_terminal: "Ctrl + Shift + v",
+    search_terminal: "Ctrl + Alt + s",
+    attachment_clipboard: "Ctrl + Alt + a",
+    attachment_file: "Ctrl + Alt + e",
+  };
+  const shortcuts = defaults.map((item) => ({
+    ...item,
+    shortcut: id === "macos"
+      ? mac[item.action] || item.shortcut.replace("Ctrl + Shift", "Command + Shift")
+      : linux[item.action] || `Ctrl + Alt + ${item.action.slice(4)}`,
+  }));
+  const overrides = id === "macos" ? mac : linux;
+  for (const [action, shortcut] of Object.entries(overrides)) {
+    if (shortcuts.some((item) => item.action === action)) continue;
+    shortcuts.push({ id: action.replaceAll("_", "-"), label: desktopShortcutActionLabels.get(action), action, shortcut });
+  }
+  if (id === "macos") {
+    for (const [action, shortcut] of [["next_tab", "Option + Right"], ["previous_tab", "Option + Left"]]) {
+      shortcuts.push({ id: `${action.replaceAll("_", "-")}-alternate`, label: desktopShortcutActionLabels.get(action), action, shortcut });
+    }
+  }
+  return shortcuts;
 }

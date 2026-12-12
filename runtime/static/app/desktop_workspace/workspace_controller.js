@@ -107,7 +107,8 @@ export function createDesktopWorkspaceController({
     pendingSelection = transaction;
     try {
       closeMenus();
-      if (selector !== getActiveName()) await switchTarget(selector);
+      const openingSelectedTab = selector !== getActiveName();
+      if (openingSelectedTab) await switchTarget(selector, { resizeOnOpen: !tabId });
       else if (!directory.isActiveReady()) await refreshActiveWorkspace(selector);
       if (disposed || navigation !== transaction || selector !== getActiveName()) return false;
       if (!directory.isActiveReady()) return false;
@@ -116,10 +117,13 @@ export function createDesktopWorkspaceController({
           showToast("该会话已关闭");
           return false;
         }
-        activateTab(tabId, { focus });
+        activateTab(tabId, { focus, resizeForSelection: true, openingSelectedTab });
       }
       scheduleRender();
       return true;
+    } catch (error) {
+      if (disposed || navigation !== transaction || selector !== getActiveName()) return false;
+      throw error;
     } finally {
       if (pendingSelection === transaction) {
         pendingSelection = 0;
@@ -349,6 +353,18 @@ export function createDesktopWorkspaceController({
       return true;
     },
     select,
+    selectAdjacentSession(offset) {
+      if (disposed || reorder.isDragging()) return false;
+      const sessions = groups().filter((group) => group.running)
+        .flatMap((group) => group.tabs.map((tab) => ({ selector: group.selector, id: tab.id })));
+      if (!sessions.length) return false;
+      const current = sessions.findIndex((session) => session.selector === getActiveName() && session.id === getActiveTabId());
+      const index = current < 0 ? (offset > 0 ? 0 : sessions.length - 1)
+        : (current + offset + sessions.length) % sessions.length;
+      const { selector, id } = sessions[index];
+      collapsedGroups.delete(selector);
+      return select(selector, id);
+    },
     create,
     close,
     syncMode() {

@@ -1,5 +1,5 @@
 import { installFullscreenTuiContextMenuAdapter } from "../common/index.js";
-import { isGrokFullscreenTouchCandidate } from "./grok_fullscreen_touch.js";
+import { isGrokTerminalIdentity } from "./identity.js";
 
 export const isGrokFullscreenContextMenuCandidate = (
   session,
@@ -9,7 +9,7 @@ export const isGrokFullscreenContextMenuCandidate = (
     contextMenuSuppressed = false,
   } = {},
 ) => (
-  isGrokFullscreenTouchCandidate(session, { mouseTracking })
+  isGrokTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 2
   && contextMenuSuppressed !== true
 );

@@ -21,6 +21,7 @@ export function createTerminalClipboardController({
   activateSession = () => {},
   reassertSessionSize = () => {},
   focusForNativePaste = () => {},
+  usesNativePasteFallback = isMobileLayout,
   pasteFiles = async () => false,
   prepareSelectionManager = () => {},
   dragThresholdPx = defaultDragThresholdPx,
@@ -106,7 +107,8 @@ export function createTerminalClipboardController({
         return await pasteFiles(session, content.files) === true;
       }
       const value = content ? String(content.text || "") : String(text || "");
-      if (disposed || session.closed || !value) {
+      if (!value) {
+        if (text === null && usesNativePasteFallback()) focusForNativePaste(session);
         return false;
       }
       const bracketed = session.term.wasmTerm?.hasBracketedPaste?.() === true;
@@ -114,8 +116,10 @@ export function createTerminalClipboardController({
       return true;
     } catch (error) {
       if (!disposed && !session.closed) {
-        showToast(error?.message || "粘贴失败。");
         focusForNativePaste(session);
+        if (error?.code !== "clipboard_read_unavailable" || !usesNativePasteFallback()) {
+          showToast(error?.message || "粘贴失败。");
+        }
       }
       return false;
     }

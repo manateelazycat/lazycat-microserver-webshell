@@ -15,11 +15,12 @@ import (
 )
 
 type instanceSummary struct {
-	Selector      string `json:"selector,omitempty"`
-	Name          string `json:"name"`
-	OwnerDeployID string `json:"owner_deploy_id"`
-	Status        string `json:"status"`
-	Username      string `json:"username,omitempty"`
+	Selector      string  `json:"selector,omitempty"`
+	Name          string  `json:"name"`
+	DisplayName   *string `json:"display_name,omitempty"`
+	OwnerDeployID string  `json:"owner_deploy_id"`
+	Status        string  `json:"status"`
+	Username      string  `json:"username,omitempty"`
 }
 
 type clientInstanceSummary struct {
@@ -246,6 +247,9 @@ func mergeDuplicateInstanceSummary(current, next instanceSummary) instanceSummar
 	}
 	if strings.TrimSpace(current.Name) == "" {
 		current.Name = strings.TrimSpace(next.Name)
+	}
+	if current.DisplayName == nil {
+		current.DisplayName = next.DisplayName
 	}
 	if strings.TrimSpace(current.OwnerDeployID) == "" {
 		current.OwnerDeployID = strings.TrimSpace(next.OwnerDeployID)

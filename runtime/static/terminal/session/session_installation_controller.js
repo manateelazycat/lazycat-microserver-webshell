@@ -63,12 +63,7 @@ export function createTerminalSessionInstallationController({
     renderer?.installSession?.(session);
     surfaces?.installSession?.(session);
     selection?.installSession?.(session);
-    tuiAdapterInstaller?.installClaudeTouch?.(session);
-    tuiAdapterInstaller?.installCodexTouch?.(session);
-    tuiAdapterInstaller?.installOpencodeTouch?.(session);
-    tuiAdapterInstaller?.installHerdrTouch?.(session);
-    tuiAdapterInstaller?.installPiTouch?.(session);
-    tuiAdapterInstaller?.installGrokTouch?.(session);
+    tuiAdapterInstaller?.installTouch?.(session);
     tuiAdapterInstaller?.installClaudeContextMenu?.(session);
     tuiAdapterInstaller?.installClaudeDesktopSelection?.(session);
     tuiAdapterInstaller?.installCodexContextMenu?.(session);
@@ -115,7 +110,7 @@ export function createTerminalSessionInstallationController({
 
   const installDOMListeners = (session) => {
     const cleanup = lifecycle.install(session, {
-      onPointerDown: (event) => {
+      onPointerDown: () => {
         const current = getTabById(session.tabId);
         setActivePane(current, session.id, {
           focus: false,

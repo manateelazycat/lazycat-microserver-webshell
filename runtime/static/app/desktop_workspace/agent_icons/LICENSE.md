@@ -1,6 +1,6 @@
 # Agent icon sources
 
-Synced with the native LightOS AgentIcons assets. SVG SHA256 values below are verified on import.
+Shared agent marks are synced with the native LightOS AgentIcons assets. SVG SHA256 values below are verified on import.
 
 Template vector assets from Lobe Icons, pinned at `8b7bbc433d38437fa2b0cca58ae896917162b812`. Brand marks belong to their respective owners.
 
@@ -14,6 +14,8 @@ Template vector assets from Lobe Icons, pinned at `8b7bbc433d38437fa2b0cca58ae89
 - `qwen-code`: https://raw.githubusercontent.com/lobehub/lobe-icons/8b7bbc433d38437fa2b0cca58ae896917162b812/packages/static-svg/icons/qwen.svg (SHA256 `b2c16efc3bd32b88a941842d41222e1e1e0e40441222218b725afc0aef6d9a36`)
 
 - `antigravity-cli`: https://raw.githubusercontent.com/lobehub/lobe-icons/8b7bbc433d38437fa2b0cca58ae896917162b812/packages/static-svg/icons/antigravity.svg (SHA256 `43f551fd125c17fb54c8c74eb461924fb97f32bb64ac89f73bb73852753a6461`)
+
+- `grok`: https://raw.githubusercontent.com/lobehub/lobe-icons/8b7bbc433d38437fa2b0cca58ae896917162b812/packages/static-svg/icons/grok.svg (SHA256 `9175fc90c22655160231976c849f25a03b888d7cc0e04c5f1b987b659bb07c95`)
 
 ## Upstream license
 

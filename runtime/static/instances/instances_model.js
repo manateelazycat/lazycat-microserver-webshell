@@ -16,7 +16,7 @@ export const instanceSelector = (item) => {
 };
 
 export const instanceDisplayName = (item) => (
-  String(item?.name || "").trim() || instanceSelector(item).split("@", 1)[0]
+  item?.display_name || String(item?.name || "").trim() || instanceSelector(item).split("@", 1)[0]
 );
 
 export const isClientInstanceName = (name = "") => (

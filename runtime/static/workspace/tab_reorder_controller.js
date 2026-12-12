@@ -11,6 +11,7 @@ export function createWorkspaceTabReorderController({
   getTab = () => null,
   activateTab = () => false,
   isTouchReorderLayout = () => false,
+  onTouchReorderStart = () => {},
   isRenaming = () => false,
   postWorkspaceAction = async () => {},
   refreshWorkspace = async () => {},
@@ -74,6 +75,7 @@ export function createWorkspaceTabReorderController({
     state.dragging = true;
     if (state.pointerType === "touch") activateTab(state.tabId, { focus: false });
     view.begin(state);
+    if (state.pointerType === "touch") onTouchReorderStart();
     return true;
   };
 

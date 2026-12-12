@@ -1,11 +1,11 @@
 import { installFullscreenTuiContextMenuAdapter } from "../common/index.js";
-import { isOpencodeFullscreenTouchCandidate } from "./opencode_fullscreen_touch.js";
+import { isOpencodeTerminalIdentity } from "./identity.js";
 
 export const isOpencodeFullscreenContextMenuCandidate = (
   session,
   { mouseTracking = false, button = -1, contextMenuSuppressed = false } = {},
 ) => (
-  isOpencodeFullscreenTouchCandidate(session, { mouseTracking })
+  isOpencodeTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 2
   && contextMenuSuppressed !== true
 );

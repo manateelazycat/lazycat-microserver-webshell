@@ -10,8 +10,8 @@ import {
   maxAttachmentDownloadCount,
   maxAttachmentUploadBytes,
   maxAttachmentUploadCount,
-  normalizeAttachmentBrowserMemory,
   normalizeAttachmentBrowserPath,
+  normalizeAttachmentBrowserSort,
   normalizeAttachmentEntries,
   normalizeAttachmentTarget,
   sortAttachmentEntries,
@@ -47,12 +47,14 @@ export function createAttachmentsController({
   view = createAttachmentsView({ documentObject, windowObject }),
   lifecycleFactory = createAttachmentsLifecycle,
   getContext = () => ({}),
+  getActiveSession = () => null,
   getTabHost = () => null,
   prepareOverlayOpen = () => {},
   focusTerminal = () => {},
   showToast = () => {},
   copyText = async () => false,
   isMobileLayout = () => false,
+  shouldChooseUploadSource = isMobileLayout,
   shouldPasteSelectedFiles = isMobileLayout,
   ingestSelectedFiles = () => ({ handled: false }),
   measureTask = (_name, task) => task(),
@@ -66,52 +68,58 @@ export function createAttachmentsController({
   let browserTargetName = "";
   let browserCurrentPath = "";
   let browserParentPath = "";
-  let browserEntries = [];
+  let browserEntries = null;
   let browserEntriesByPath = new Map();
   let browserSelectedPaths = new Set();
   let browserSort = { ...attachmentBrowserDefaultSort };
   let browserBusy = false;
+  let browserDownload = null;
   let browserFeedback = { message: "", tone: "info" };
   let browserRequestGeneration = 0;
   let browserMemoryScope = "";
-  let browserRestorePending = false;
-  let browserRestoreFallback = null;
   let browserEdgeSwipe = null;
   let clipboardReadGeneration = 0;
-  let pendingFileClipboard = null;
+  let pendingFileSelection = null;
   let uploadSequence = 0;
   const uploads = new Map();
   let focusGeneration = 0;
   let focusTimer = 0;
 
   const currentContext = () => normalizeAttachmentTarget(getContext?.());
+  const navigatorObject = windowObject?.navigator;
+  const userAgent = String(navigatorObject?.userAgent || "");
+  const isAndroid = /Android/i.test(userAgent);
+  const isLazycatIOS = userAgent.includes("Lazycat_103");
+  const isIOS = isLazycatIOS || /iPhone|iPad|iPod/i.test(userAgent)
+    || (navigatorObject?.platform === "MacIntel" && navigatorObject.maxTouchPoints > 1);
+  const isEmbeddedIOS = isLazycatIOS || (
+    isIOS
+    && /AppleWebKit/i.test(userAgent) && !/Safari\/|CriOS|FxiOS|EdgiOS/i.test(userAgent)
+  );
   const uploadIsCurrent = (upload) => !disposed && uploads.get(upload?.id) === upload;
 
-  const readBrowserMemory = (scope) => {
+  const readBrowserSort = (scope) => {
     if (!scope || !storage?.getItem) {
       return null;
     }
     try {
-      return normalizeAttachmentBrowserMemory(JSON.parse(storage.getItem(
+      const stored = JSON.parse(storage.getItem(
         attachmentBrowserStorageKey({ targetName: browserTargetName, root: scope }, storagePrefix),
-      ) || "null"));
+      ) || "null");
+      return stored ? normalizeAttachmentBrowserSort(stored.sort || stored) : null;
     } catch {
       return null;
     }
   };
 
-  const persistBrowserMemory = () => {
-    if (!browserMemoryScope || !browserCurrentPath || !storage?.setItem || !browserTargetName) {
+  const persistBrowserSort = () => {
+    if (!browserMemoryScope || !storage?.setItem || !browserTargetName) {
       return false;
     }
-    const value = {
-      path: normalizeAttachmentBrowserPath(browserCurrentPath),
-      sort: { ...browserSort },
-    };
     try {
       storage.setItem(
         attachmentBrowserStorageKey({ targetName: browserTargetName, root: browserMemoryScope }, storagePrefix),
-        JSON.stringify(value),
+        JSON.stringify({ sort: browserSort }),
       );
       return true;
     } catch {
@@ -129,26 +137,6 @@ export function createAttachmentsController({
     root: payload?.root,
   });
 
-  const browserListingSnapshot = () => ({
-    currentPath: browserCurrentPath,
-    entries: browserEntries.map((entry) => ({ ...entry })),
-    entriesByPath: new Map(browserEntriesByPath),
-    parentPath: browserParentPath,
-    selectedPaths: new Set(browserSelectedPaths),
-    sort: { ...browserSort },
-  });
-
-  const applyBrowserListingSnapshot = (snapshot) => {
-    if (!snapshot) {
-      return;
-    }
-    browserCurrentPath = snapshot.currentPath || "/";
-    browserParentPath = snapshot.parentPath || "";
-    browserEntries = snapshot.entries?.map((entry) => ({ ...entry })) || [];
-    browserEntriesByPath = new Map(snapshot.entriesByPath || []);
-    browserSelectedPaths = new Set(snapshot.selectedPaths || []);
-    browserSort = { ...snapshot.sort };
-  };
   const settleUpload = (upload, status, error = "") => {
     if (!upload || upload.settled) {
       return false;
@@ -207,9 +195,11 @@ export function createAttachmentsController({
     }
     view.renderBrowser?.({
       busy: browserBusy,
+      downloadState: browserDownload?.state,
       currentPath: browserCurrentPath || "/",
-      entries: sortAttachmentEntries(browserEntries, browserSort),
+      entries: browserEntries && sortAttachmentEntries(browserEntries, browserSort),
       selectedPaths: browserSelectedPaths,
+      showEmpty: browserFeedback.tone !== "error",
       scrollToTop,
       sort: browserSort,
     });
@@ -225,21 +215,21 @@ export function createAttachmentsController({
     }
   };
 
+  const cancelBrowserDownload = () => {
+    browserDownload?.controller.abort();
+    browserDownload = null;
+  };
+
   const closeBrowser = ({ focus = true } = {}) => {
     clearFocusTimer();
-    // Persist the last usable state before clearing the transient browser
-    // session. This also covers closing the dialog immediately after a sort
-    // change, before another directory request completes.
-    persistBrowserMemory();
+    cancelBrowserDownload();
     browserOpen = false;
     browserTargetName = "";
     browserRequestGeneration += 1;
     browserMemoryScope = "";
-    browserRestorePending = false;
-    browserRestoreFallback = null;
     browserCurrentPath = "";
     browserParentPath = "";
-    browserEntries = [];
+    browserEntries = null;
     browserEntriesByPath = new Map();
     browserSelectedPaths = new Set();
     browserSort = { ...attachmentBrowserDefaultSort };
@@ -262,20 +252,24 @@ export function createAttachmentsController({
     }
   };
 
-  const openDialog = () => {
+  const showDialog = (menu) => {
     if (disposed || !view.isAvailable?.()) {
       return false;
     }
-    closeBrowser({ focus: false });
-    prepareOverlayOpen();
+    if (!dialogOpen) {
+      closeBrowser({ focus: false });
+      prepareOverlayOpen();
+    }
     dialogOpen = true;
-    view.openDialog?.();
-    scheduleFocus(() => view.focusClipboard?.());
+    view.openDialog?.(menu);
+    scheduleFocus(() => view.focusDialog?.());
     return true;
   };
 
+  const openDialog = () => showDialog("files");
+
   const loadBrowserPath = async (path = browserCurrentPath, options = {}) => measureTask("attachment list refresh", async () => {
-    if (disposed) {
+    if (disposed || !browserOpen) {
       return [];
     }
     const context = currentContext();
@@ -284,86 +278,42 @@ export function createAttachmentsController({
       return [];
     }
     const targetName = context.targetName;
-    const restoring = options?.restoring === true;
-    const restoreSort = options?.sort ? { ...options.sort } : null;
+    const scrollToTop = options?.scrollToTop !== false;
     const generation = ++browserRequestGeneration;
+    cancelBrowserDownload();
     browserBusy = true;
     setBrowserFeedback("");
-    // A path load always starts from the top. Callers may explicitly opt out
-    // for an unusual refresh animation, but ordinary navigation/opening must
-    // never leave the previous directory's scroll offset visible.
-    renderBrowser({ scrollToTop: options?.scrollToTop !== false });
+    renderBrowser({ scrollToTop });
     try {
       const payload = await api.list({ targetName, path });
       if (!browserRequestIsCurrent(generation, targetName)) {
-        return browserEntries.map((entry) => ({ ...entry }));
+        return (browserEntries || []).map((entry) => ({ ...entry }));
       }
       const resolvedPath = normalizeAttachmentBrowserPath(payload?.path || path || "/");
       const resolvedParentPath = String(payload?.parent || "").trim();
-      const resolvedMemoryScope = resolveBrowserMemoryScope(payload, resolvedPath, resolvedParentPath);
-      const initialLoad = !restoring && browserRestorePending;
       browserCurrentPath = resolvedPath;
       browserParentPath = resolvedParentPath;
       browserSelectedPaths = new Set();
-      browserSort = restoreSort || { ...browserSort };
       browserEntries = normalizeAttachmentEntries(payload?.entries);
       browserEntriesByPath = new Map(browserEntries.map((entry) => [entry.path, entry]));
       // Establish the project partition from the first listing and keep it
       // stable while navigating. In a non-Git tree the server's fallback is
       // the initial path's parent; recomputing it for every child directory
       // would otherwise create a different storage bucket on each visit.
-      if (initialLoad || !browserMemoryScope) {
-        browserMemoryScope = resolvedMemoryScope;
-      }
-      setBrowserFeedback("");
-      if (!restoring && browserRestorePending) {
-        browserRestorePending = false;
-        const remembered = readBrowserMemory(browserMemoryScope);
-        browserRestoreFallback = browserListingSnapshot();
-        if (remembered && remembered.path !== resolvedPath) {
-          // Keep the freshly loaded directory as a safe fallback if the
-          // remembered path has been removed or is no longer accessible, but
-          // retain the user's remembered sort choice.
-          browserRestoreFallback.sort = { ...remembered.sort };
-          browserSort = { ...remembered.sort };
-          return loadBrowserPath(remembered.path, {
-            restoring: true,
-            scrollToTop: true,
-            sort: remembered.sort,
-          });
-        }
-        if (remembered) {
-          browserSort = { ...remembered.sort };
-        }
-        browserRestoreFallback = null;
-        persistBrowserMemory();
-      }
-      if (restoring) {
-        browserRestoreFallback = null;
-        persistBrowserMemory();
-      }
-      if (!browserRestorePending) {
-        persistBrowserMemory();
+      if (!browserMemoryScope) {
+        browserMemoryScope = resolveBrowserMemoryScope(payload, resolvedPath, resolvedParentPath);
+        browserSort = readBrowserSort(browserMemoryScope) || browserSort;
       }
       return browserEntries.map((entry) => ({ ...entry }));
     } catch (error) {
       if (browserRequestIsCurrent(generation, targetName)) {
-        if (restoring && browserRestoreFallback) {
-          applyBrowserListingSnapshot(browserRestoreFallback);
-          browserRestoreFallback = null;
-          browserRestorePending = false;
-          setBrowserFeedback("");
-          renderBrowser({ scrollToTop: true });
-          persistBrowserMemory();
-        } else {
-          setBrowserFeedback(error?.message || "文件列表读取失败。", "error");
-        }
+        setBrowserFeedback(error?.message || "文件列表读取失败。", "error");
       }
-      return browserEntries.map((entry) => ({ ...entry }));
+      return (browserEntries || []).map((entry) => ({ ...entry }));
     } finally {
       if (browserRequestIsCurrent(generation, targetName)) {
         browserBusy = false;
-        renderBrowser({ scrollToTop: true });
+        renderBrowser({ scrollToTop });
       }
     }
   });
@@ -373,28 +323,25 @@ export function createAttachmentsController({
       return false;
     }
     const context = currentContext();
+    if (!context.targetName) {
+      showToast("没有可用的当前终端。");
+      return false;
+    }
     closeDialog({ focus: false });
     prepareOverlayOpen();
     browserOpen = true;
     browserTargetName = context.targetName;
-    browserCurrentPath = context.isClient ? "/" : context.cwd || "/";
+    browserCurrentPath = context.cwd.startsWith("/") ? normalizeAttachmentBrowserPath(context.cwd) : "/";
     browserParentPath = "";
-    browserEntries = [];
+    browserEntries = null;
     browserEntriesByPath = new Map();
     browserSelectedPaths = new Set();
     browserSort = { ...attachmentBrowserDefaultSort };
-    browserMemoryScope = attachmentBrowserMemoryRoot({
-      path: browserCurrentPath,
-      projectRoot: context.projectRoot,
-    });
-    browserRestorePending = true;
-    browserRestoreFallback = null;
-    browserBusy = false;
+    browserMemoryScope = "";
     browserFeedback = { message: "", tone: "info" };
     browserEdgeSwipe = null;
-    view.openBrowser?.();
-    renderBrowser({ scrollToTop: true });
     loadBrowserPath(browserCurrentPath);
+    view.openBrowser?.();
     scheduleFocus(() => view.focusBrowserBack?.());
     return true;
   };
@@ -407,7 +354,52 @@ export function createAttachmentsController({
     return true;
   };
 
+  const prepareBrowserDownload = async (url, filename) => {
+    if (typeof FileCtor !== "function" || typeof navigatorObject?.share !== "function" || typeof navigatorObject.canShare !== "function") {
+      setBrowserFeedback("当前 iOS 客户端不支持保存文件，请在 Safari 中打开 LightOS 下载。", "error");
+      return;
+    }
+    cancelBrowserDownload();
+    const download = { controller: new AbortController(), state: "preparing", file: null };
+    browserDownload = download;
+    setBrowserFeedback("正在准备下载…");
+    renderBrowser();
+    try {
+      const blob = await api.downloadBlob(url, download.controller.signal);
+      if (browserDownload !== download) return;
+      const file = new FileCtor([blob], filename, { type: blob.type || "application/octet-stream" });
+      if (!navigatorObject.canShare({ files: [file] })) {
+        throw new Error("当前 iOS 客户端无法保存此文件，请在 Safari 中下载。");
+      }
+      download.file = file;
+      download.state = "ready";
+      setBrowserFeedback("文件已就绪。点「保存文件」，然后选择「存储到文件」。");
+    } catch (error) {
+      if (browserDownload !== download) return;
+      cancelBrowserDownload();
+      setBrowserFeedback(error?.message || "下载失败，请重试。", "error");
+    }
+    renderBrowser();
+  };
+
+  const saveBrowserDownload = async (download) => {
+    download.state = "sharing";
+    try {
+      // The second tap supplies the activation required by Web Share, even after a slow download.
+      const sharing = navigatorObject.share({ files: [download.file] });
+      renderBrowser();
+      await sharing;
+      if (browserDownload === download) closeBrowser({ focus: true });
+    } catch (error) {
+      if (browserDownload !== download) return;
+      download.state = "ready";
+      if (error?.name !== "AbortError") setBrowserFeedback("无法打开保存面板，请重试。", "error");
+      renderBrowser();
+    }
+  };
+
   const triggerDownload = (paths) => {
+    if (browserBusy || browserDownload?.state === "preparing" || browserDownload?.state === "sharing") return false;
     const selected = Array.from(paths || []).map((path) => String(path || "").trim()).filter(Boolean);
     if (selected.length === 0) {
       return false;
@@ -421,17 +413,23 @@ export function createAttachmentsController({
       showToast("当前终端已切换，请重新选择文件。");
       return false;
     }
-    const url = api.downloadURL({ targetName: context.targetName, paths: selected });
-    view.triggerDownload?.(url, attachmentDownloadFilename(selected, browserEntriesByPath));
+    const filename = attachmentDownloadFilename(selected, browserEntriesByPath);
+    const url = api.downloadURL({ targetName: context.targetName, paths: selected, filename: isAndroid ? filename : undefined });
+    if (isEmbeddedIOS) {
+      void prepareBrowserDownload(url, filename);
+      return true;
+    }
+    view.triggerDownload?.(url, filename);
+    closeBrowser({ focus: true });
     return true;
   };
 
   const downloadSelected = () => {
-    if (!triggerDownload(browserSelectedPaths)) {
-      return false;
+    if (browserDownload?.state === "ready") {
+      void saveBrowserDownload(browserDownload);
+      return true;
     }
-    closeBrowser({ focus: true });
-    return true;
+    return triggerDownload(browserSelectedPaths);
   };
 
   const resetBrowserEdgeSwipe = () => {
@@ -724,84 +722,91 @@ export function createAttachmentsController({
   };
 
   const reserveFileClipboard = () => {
-    pendingFileClipboard?.reject?.();
-    pendingFileClipboard = null;
     try {
-      pendingFileClipboard = clipboard.createReservation?.() || null;
+      return clipboard.createReservation?.() || null;
     } catch {
-      pendingFileClipboard = null;
+      return null;
     }
   };
 
-  const consumeFileClipboard = () => {
-    const reservation = pendingFileClipboard;
-    pendingFileClipboard = null;
-    return reservation;
+  const cancelFileSelection = () => {
+    pendingFileSelection?.clipboardReservation?.reject?.();
+    pendingFileSelection = null;
   };
 
-  const cancelFileClipboard = () => {
-    pendingFileClipboard?.reject?.();
-    pendingFileClipboard = null;
+  const uploadAndPasteFiles = (files, session) => {
+    const ingested = ingestSelectedFiles(files, session);
+    if (ingested?.handled) return ingested;
+    showToast("没有可用的当前终端。");
+    return false;
   };
 
   const importFromClipboard = async () => {
     const generation = ++clipboardReadGeneration;
+    const pastePaths = shouldPasteSelectedFiles();
+    const session = pastePaths ? getActiveSession() : null;
+    const context = currentContext();
     try {
       const files = await clipboard.readFiles();
       if (disposed || generation !== clipboardReadGeneration) {
         return false;
       }
       closeDialog({ focus: false });
-      return Boolean(uploadAttachments(files, { source: "clipboard" }));
+      if (pastePaths) return Boolean(uploadAndPasteFiles(files, session));
+      return Boolean(uploadAttachments(files, { source: "clipboard", context }));
     } catch (error) {
       if (!disposed && generation === clipboardReadGeneration) {
-        showToast(error?.message || "剪贴板读取失败。");
+        if (!pastePaths || error?.code !== "clipboard_read_unavailable") {
+          showToast(error?.message || "剪贴板读取失败。");
+        }
         closeDialog({ focus: true });
       }
       return false;
     }
   };
 
-  const selectFiles = () => {
+  const openFilePicker = (options) => {
     if (disposed) {
       return false;
     }
+    cancelFileSelection();
+    const pastePaths = shouldPasteSelectedFiles();
+    pendingFileSelection = {
+      pastePaths,
+      context: currentContext(),
+      session: pastePaths ? getActiveSession() : null,
+      clipboardReservation: pastePaths ? null : reserveFileClipboard(),
+    };
     closeDialog({ focus: false });
-    if (shouldPasteSelectedFiles()) {
-      cancelFileClipboard();
-    } else {
-      reserveFileClipboard();
-    }
-    view.openFilePicker?.();
+    // Keep the picker on the source button's user-activation stack.
+    view.openFilePicker?.(options);
     return true;
   };
 
+  const selectFiles = () => shouldChooseUploadSource() ? showDialog("upload") : openFilePicker();
+
   const handleFileInputChange = () => {
+    const selection = pendingFileSelection;
+    pendingFileSelection = null;
     const files = view.consumeInputFiles?.() || [];
-    if (shouldPasteSelectedFiles()) {
-      cancelFileClipboard();
-      const ingested = ingestSelectedFiles(files);
-      view.blurFileInput?.();
-      scheduleFocus(focusTerminal);
-      if (ingested?.handled) {
-        return ingested;
-      }
-      return uploadAttachments(files, {
-        source: "file",
-        copyPaths: false,
-      });
-    }
-    const uploadID = uploadAttachments(files, {
-      source: "file",
-      clipboardReservation: consumeFileClipboard(),
-    });
     view.blurFileInput?.();
     scheduleFocus(focusTerminal);
-    return uploadID;
+    if (!selection || files.length === 0) {
+      selection?.clipboardReservation?.reject?.();
+      return false;
+    }
+    if (selection.pastePaths) {
+      return uploadAndPasteFiles(files, selection.session);
+    }
+    return uploadAttachments(files, {
+      source: "file",
+      context: selection.context,
+      clipboardReservation: selection.clipboardReservation,
+    });
   };
 
   const handleFileInputCancel = () => {
-    cancelFileClipboard();
+    cancelFileSelection();
     view.blurFileInput?.();
     scheduleFocus(focusTerminal);
   };
@@ -825,7 +830,7 @@ export function createAttachmentsController({
 
   const handleTargetChange = () => {
     clipboardReadGeneration += 1;
-    cancelFileClipboard();
+    cancelFileSelection();
     closeAll({ focus: false });
     const targetName = currentContext().targetName;
     for (const upload of [...uploads.values()]) {
@@ -837,6 +842,7 @@ export function createAttachmentsController({
 
   const handleTabRemoved = (tabId) => {
     const normalizedTabID = String(tabId || "").trim();
+    if (pendingFileSelection?.context.tabId === normalizedTabID) cancelFileSelection();
     for (const upload of [...uploads.values()]) {
       if (upload.tabId === normalizedTabID) {
         removeUpload(upload.id);
@@ -868,6 +874,7 @@ export function createAttachmentsController({
   };
 
   const lifecycle = lifecycleFactory({
+    windowObject,
     elements: view.elements,
     handlers: {
       onBreadcrumb: (event) => {
@@ -890,16 +897,19 @@ export function createAttachmentsController({
           loadBrowserPath(item.path);
           return;
         }
-        if (triggerDownload([item.path])) {
-          closeBrowser({ focus: true });
-        }
+        triggerDownload([item.path]);
       },
       onCloseBrowser: () => closeBrowser({ focus: true }),
-      onCloseDialog: () => closeDialog({ focus: true }),
       onDialogBackdrop: (event) => {
-        if (event?.target === view.elements?.dialogBackdrop) {
-          closeDialog({ focus: true });
-        }
+        if (event?.target !== view.elements?.dialogBackdrop) return;
+        const touchDismissal = isMobileLayout() || event.pointerType === "touch"
+          || event.pointerType === "pen" || event.sourceCapabilities?.firesTouchEvents;
+        closeDialog({ focus: !touchDismissal });
+        if (touchDismissal) view.focusToggle?.();
+      },
+      onDialogKeydown: (event) => view.containDialogTab?.(event),
+      onResize: () => {
+        if (dialogOpen) view.positionDialog?.();
       },
       onDownloadSelected: downloadSelected,
       onFileInputCancel: handleFileInputCancel,
@@ -908,10 +918,20 @@ export function createAttachmentsController({
       onOpenBrowser: openBrowser,
       onOpenDialog: openDialog,
       onSelectFiles: selectFiles,
+      onChooseUploadLibrary: () => openFilePicker({ accept: "image/*,video/*", photoLibrary: true }),
+      onChooseUploadCamera: () => showDialog("camera"),
+      // WebKit routes the generic data type straight to Files, where media files are still selectable.
+      onChooseUploadBrowse: () => openFilePicker(isIOS ? { accept: "application/octet-stream" } : undefined),
+      onCapturePhoto: () => openFilePicker({ accept: "image/*", capture: true }),
+      onCaptureVideo: () => openFilePicker({ accept: "video/*", capture: true }),
       onSelectionChange: (event) => {
         const selection = view.resolveSelection?.(event);
         if (!selection?.path) {
           return;
+        }
+        if (browserDownload) {
+          cancelBrowserDownload();
+          setBrowserFeedback("");
         }
         if (selection.checked) {
           browserSelectedPaths.add(selection.path);
@@ -922,12 +942,12 @@ export function createAttachmentsController({
       },
       onSort: (event) => {
         const key = view.resolveSortKey?.(event);
-        if (!key) {
+        if (!key || browserBusy) {
           return;
         }
         browserSort = cycleAttachmentBrowserSort(browserSort, key);
         renderBrowser();
-        persistBrowserMemory();
+        persistBrowserSort();
       },
       onTouchEnd: resetBrowserEdgeSwipe,
       onTouchMove: handleBrowserTouchMove,
@@ -943,15 +963,12 @@ export function createAttachmentsController({
       if (disposed) {
         return;
       }
-      // Persist before marking the controller disposed. Page teardown can
-      // happen while the browser is still open, and the last completed list
-      // should remain available after the next LightOS terminal start.
-      persistBrowserMemory();
       disposed = true;
       browserRequestGeneration += 1;
       clipboardReadGeneration += 1;
       clearFocusTimer();
-      cancelFileClipboard();
+      cancelFileSelection();
+      cancelBrowserDownload();
       lifecycle.dispose?.();
       for (const id of [...uploads.keys()]) {
         removeUpload(id);
@@ -979,7 +996,7 @@ export function createAttachmentsController({
         browser: {
           busy: browserBusy,
           currentPath: browserCurrentPath,
-          entries: browserEntries.map((entry) => ({ ...entry })),
+          entries: (browserEntries || []).map((entry) => ({ ...entry })),
           open: browserOpen,
           parentPath: browserParentPath,
           selectedPaths: [...browserSelectedPaths],
@@ -988,7 +1005,7 @@ export function createAttachmentsController({
         },
         dialogOpen,
         disposed,
-        pendingFileClipboard: Boolean(pendingFileClipboard),
+        pendingFileClipboard: Boolean(pendingFileSelection?.clipboardReservation),
         started,
         uploads: [...uploads.values()].map((upload) => ({
           copyFailed: upload.copyFailed,

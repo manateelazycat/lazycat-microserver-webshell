@@ -12,20 +12,33 @@ export function createBrowserClipboardAdapter({
       || name === "SecurityError"
       || /permissions[- ]policy|clipboard-read|read permission|not allowed/i.test(message)
     ) {
-      return new Error("当前页面策略禁止主动读取剪贴板，请使用 Ctrl+V 或 Command+V 粘贴。");
+      return Object.assign(
+        new Error("当前页面策略禁止主动读取剪贴板，请使用 Ctrl+V 或 Command+V 粘贴。"),
+        { code: "clipboard_read_unavailable" },
+      );
     }
     return error;
   };
 
   const readText = async () => {
     if (!navigatorObject?.clipboard?.readText || !windowObject?.isSecureContext) {
-      throw new Error("当前浏览器环境无法读取剪贴板。");
+      throw Object.assign(new Error("当前浏览器环境无法读取剪贴板。"), { code: "clipboard_read_unavailable" });
     }
     try {
       return await navigatorObject.clipboard.readText();
     } catch (error) {
       throw normalizeReadError(error);
     }
+  };
+
+  const readFallbackText = async () => {
+    try {
+      const text = windowObject?.lzc_clipboard?.readText?.();
+      // The Android bridge returns the string "null" for a non-text clip.
+      if (typeof text === "string") return text === "null" ? "" : text;
+    } catch {
+    }
+    return readText();
   };
 
   return Object.freeze({
@@ -63,7 +76,7 @@ export function createBrowserClipboardAdapter({
     readText,
     async readContent() {
       if (!navigatorObject?.clipboard?.read || !windowObject?.isSecureContext) {
-        return { files: [], text: await readText() };
+        return { files: [], text: await readFallbackText() };
       }
       let items;
       try {
@@ -71,7 +84,7 @@ export function createBrowserClipboardAdapter({
       } catch (error) {
         // Some browsers allow text reads but do not support image reads.
         try {
-          const text = await readText();
+          const text = await readFallbackText();
           if (text) return { files: [], text };
         } catch {
         }
@@ -93,7 +106,7 @@ export function createBrowserClipboardAdapter({
       }
       if (files.length > 0) return { files, text: "" };
       const textItem = Array.from(items || []).find((item) => Array.from(item.types || []).includes("text/plain"));
-      const text = textItem ? await (await textItem.getType("text/plain")).text() : await readText();
+      const text = textItem ? await (await textItem.getType("text/plain")).text() : await readFallbackText();
       return { files: [], text };
     },
   });

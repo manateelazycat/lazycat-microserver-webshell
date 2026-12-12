@@ -14,13 +14,12 @@ export function createWorkspacePaneActivationController({
   syncCursorBlinkState = () => {},
   updateSelectionHandles = () => {},
   schedulePaneResize = () => {},
-  claimCurrentDeviceSize = () => {},
   presentationIsCurrent = () => false,
   cancelPendingRender = () => {},
   connectPendingSession = () => {},
   checkSessionHealth = () => false,
   syncConnectionDemands = () => {},
-  postWorkspaceAction = () => Promise.resolve(false),
+  persistActivePane = () => Promise.resolve(false),
   showToast = () => {},
   lifecycleFactory = createWorkspacePaneActivationLifecycle,
   lifecycleOptions,
@@ -51,15 +50,7 @@ export function createWorkspacePaneActivationController({
     syncCursorBlinkState();
     updateSelectionHandles(activePane);
     const shouldResize = resize && (!wasActive || resizeIfActive);
-    const shouldClaimCurrentDevice = tab.id === getActiveTabId()
-      && !isApplyingWorkspaceState()
-      && (userInteraction || (shouldResize && !wasActive));
-    if (shouldClaimCurrentDevice) {
-      claimCurrentDeviceSize(activePane, {
-        forceFullRender: shouldResize,
-        hideUntilRender: shouldResize && !presentationIsCurrent(activePane),
-      });
-    } else if (shouldResize && tab.id === getActiveTabId()) {
+    if (shouldResize && tab.id === getActiveTabId()) {
       schedulePaneResize(activePane, {
         forceFullRender: true,
         hideUntilRender: !presentationIsCurrent(activePane),
@@ -93,18 +84,10 @@ export function createWorkspacePaneActivationController({
         activePane?.term?.focus();
       });
     }
-    if (!isApplyingWorkspaceState() && !wasActive) {
-      Promise.resolve(postWorkspaceAction("activate_pane", {
-        tab_id: tab.id,
-        pane_id: paneId,
-      }, {
-        // Activation is already applied locally. Its acknowledgement may
-        // arrive after a newer tab/pane selection and must not replace it.
-        focus: false,
-        preferStateActiveTab: false,
-        applyResponse: false,
-      })).catch((error) => {
-        if (!lifecycle.isDisposed()) {
+    if (!isApplyingWorkspaceState() && !wasActive && tab.id === getActiveTabId()) {
+      Promise.resolve(persistActivePane(tab.id, paneId)).catch((error) => {
+        if (!lifecycle.isDisposed() && getTabById(tab.id) === tab
+          && getActiveTabId() === tab.id && tab.activePaneId === paneId) {
           showToast(error.message);
         }
       });

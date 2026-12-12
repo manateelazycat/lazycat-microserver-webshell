@@ -35,7 +35,10 @@ export function createAttachmentsClipboard({
       || name === "SecurityError"
       || /permissions[- ]policy|clipboard-read|read permission|not allowed/i.test(message)
     ) {
-      return new Error("当前页面策略禁止主动读取剪贴板，请使用系统粘贴快捷键。");
+      return Object.assign(
+        new Error("当前页面策略禁止主动读取剪贴板，请使用系统粘贴快捷键。"),
+        { code: "clipboard_read_unavailable" },
+      );
     }
     return error;
   };
@@ -49,7 +52,7 @@ export function createAttachmentsClipboard({
 
   const readText = async () => {
     if (!navigatorObject?.clipboard?.readText || !windowObject?.isSecureContext) {
-      throw new Error("当前浏览器环境无法读取剪贴板。");
+      throw Object.assign(new Error("当前浏览器环境无法读取剪贴板。"), { code: "clipboard_read_unavailable" });
     }
     try {
       return await navigatorObject.clipboard.readText();
@@ -119,7 +122,8 @@ export function createAttachmentsClipboard({
       } catch (error) {
         throw fileReadError || error;
       }
-      if (!text) {
+      // The Android clipboard bridge returns "null" when the clip has no text.
+      if (!text || (text === "null" && typeof windowObject?.lzc_clipboard?.readText === "function")) {
         if (fileReadError) throw fileReadError;
         throw new Error("剪贴板没有可导入的内容。");
       }

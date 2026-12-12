@@ -1,9 +1,11 @@
+import { setSelectValue } from "../ui/select_controller.js";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
   DEFAULT_TERMINAL_LINE_HEIGHT_PERCENT,
   DEFAULT_TERMINAL_SCROLLBACK,
   MAX_TERMINAL_LINE_HEIGHT_PERCENT,
   MAX_TERMINAL_FONT_SIZE,
+  MAX_TERMINAL_HORIZONTAL_PADDING,
   MAX_TERMINAL_SCROLLBACK,
   MIN_TERMINAL_LINE_HEIGHT_PERCENT,
   MIN_TERMINAL_FONT_SIZE,
@@ -53,6 +55,7 @@ export function createSettingsView({
     fontInput: byID("settingsFontInput"),
     fontSizeInput: byID("settingsFontSizeInput"),
     fontSizeResetButton: byID("settingsFontSizeResetButton"),
+    horizontalPaddingInput: byID("settingsHorizontalPaddingInput"),
     cursorStyleSelect: byID("settingsCursorStyleSelect"),
     smoothCursorToggle: byID("settingsSmoothCursorToggle"),
     lineHeightInput: byID("settingsLineHeightInput"),
@@ -109,6 +112,9 @@ export function createSettingsView({
     desktopShortcutEditorCancel: byID("desktopShortcutEditorCancel"),
     desktopShortcutEditorDelete: byID("desktopShortcutEditorDelete"),
     mobileShortcutsPanel: byID("settingsPanelMobileShortcuts"),
+    desktopPresetSelect: byID("settingsDesktopPresetSelect"),
+    desktopPresetAddButton: byID("settingsDesktopPresetAddButton"),
+    desktopPresetDeleteButton: byID("settingsDesktopPresetDeleteButton"),
     desktopShortcutsPanel: byID("settingsPanelDesktopShortcuts"),
     feedback: byID("settingsFeedback"),
     tabs: Array.from(documentObject?.querySelectorAll?.("[data-settings-tab]") || []),
@@ -305,6 +311,8 @@ export function createSettingsView({
       if (elements.desktopShortcutKeySelect && elements.desktopShortcutKeySelect.options.length === 0) {
         const keys = [
           ...Array.from({ length: 12 }, (_, index) => [`f${index + 1}`, `F${index + 1}`]),
+          ["up", "↑"], ["down", "↓"], ["left", "←"], ["right", "→"],
+          ["space", "Space"], ["enter", "Enter"], ["escape", "Esc"], ["insert", "Insert"],
           ["tab", "Tab"], ["home", "Home"], ["end", "End"], ["page_up", "PageUp"], ["page_down", "PageDown"],
           ...Array.from({ length: 10 }, (_, index) => [String(index), String(index)]),
           ...Array.from({ length: 26 }, (_, index) => {
@@ -317,16 +325,13 @@ export function createSettingsView({
       if (elements.desktopShortcutEditorTitle) elements.desktopShortcutEditorTitle.textContent = existing ? "编辑PC快捷键" : "新增PC快捷键";
       if (elements.desktopShortcutEditorDelete) elements.desktopShortcutEditorDelete.hidden = !existing;
       if (elements.desktopShortcutLabelInput) elements.desktopShortcutLabelInput.value = existing?.label || "";
-      if (elements.desktopShortcutActionSelect) elements.desktopShortcutActionSelect.value = existing?.action || "copy_terminal";
+      setSelectValue(elements.desktopShortcutActionSelect, existing?.action || "copy_terminal");
       const state = parseDesktopShortcutState(existing?.shortcut || "Ctrl + Shift + c");
       if (elements.desktopShortcutCtrlInput) elements.desktopShortcutCtrlInput.checked = state.ctrl;
       if (elements.desktopShortcutAltInput) elements.desktopShortcutAltInput.checked = state.alt;
       if (elements.desktopShortcutShiftInput) elements.desktopShortcutShiftInput.checked = state.shift;
       if (elements.desktopShortcutCommandInput) elements.desktopShortcutCommandInput.checked = state.superKey;
-      if (elements.desktopShortcutKeySelect) {
-        elements.desktopShortcutKeySelect.value = state.key || "tab";
-        if (elements.desktopShortcutKeySelect.value !== (state.key || "tab")) elements.desktopShortcutKeySelect.value = "tab";
-      }
+      setSelectValue(elements.desktopShortcutKeySelect, state.key || "tab", "tab");
       view.syncDesktopShortcutCapture();
       if (elements.desktopShortcutEditor) elements.desktopShortcutEditor.hidden = false;
     },
@@ -339,10 +344,10 @@ export function createSettingsView({
       if (elements.mobileShortcutEditorTitle) elements.mobileShortcutEditorTitle.textContent = existing ? "编辑快捷键" : "新增快捷键";
       if (elements.mobileShortcutEditorDelete) elements.mobileShortcutEditorDelete.hidden = !existing;
       if (elements.mobileShortcutLabelInput) elements.mobileShortcutLabelInput.value = draft.label;
-      if (elements.mobileShortcutActionSelect) elements.mobileShortcutActionSelect.value = draft.action;
+      setSelectValue(elements.mobileShortcutActionSelect, draft.action);
       if (elements.mobileShortcutTextInput) elements.mobileShortcutTextInput.value = draft.text;
       for (const input of elements.mobileShortcutTypeInputs) input.checked = input.value === draft.type;
-      if (elements.mobileShortcutKeySelect) elements.mobileShortcutKeySelect.value = draft.inputKey;
+      setSelectValue(elements.mobileShortcutKeySelect, draft.inputKey);
       if (elements.mobileShortcutCustomKeyInput) elements.mobileShortcutCustomKeyInput.value = draft.customKey;
       if (elements.mobileShortcutCtrlInput) elements.mobileShortcutCtrlInput.checked = draft.ctrl;
       if (elements.mobileShortcutAltInput) elements.mobileShortcutAltInput.checked = draft.alt;
@@ -363,6 +368,9 @@ export function createSettingsView({
     readFontSize() {
       return readInteger(elements.fontSizeInput, MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE, "字号");
     },
+    readHorizontalPadding() {
+      return readInteger(elements.horizontalPaddingInput, 0, MAX_TERMINAL_HORIZONTAL_PADDING, "左右内边距");
+    },
     readMobileShortcutDraft() {
       return {
         type: selectedMobileShortcutType(),
@@ -378,6 +386,20 @@ export function createSettingsView({
     },
     readScrollback() {
       return readInteger(elements.scrollbackInput, MIN_TERMINAL_SCROLLBACK, MAX_TERMINAL_SCROLLBACK, "滚动历史行数");
+    },
+    renderDesktopShortcutPresets(presets, activeID) {
+      const select = elements.desktopPresetSelect;
+      if (!select) return;
+      select.replaceChildren(...presets.map(({ id, name }) => {
+        const option = documentObject.createElement("option");
+        option.value = id;
+        option.textContent = id === "default" ? select.dataset.defaultLabel : name;
+        return option;
+      }));
+      setSelectValue(select, activeID);
+      const custom = activeID.startsWith("custom-");
+      if (elements.desktopPresetDeleteButton) elements.desktopPresetDeleteButton.hidden = !custom;
+      if (elements.desktopShortcutResetButton) elements.desktopShortcutResetButton.hidden = custom;
     },
     renderDesktopShortcuts(shortcuts) {
       if (!elements.desktopShortcutList) return;
@@ -555,8 +577,11 @@ export function createSettingsView({
     setFontSize(value) {
       if (elements.fontSizeInput) elements.fontSizeInput.value = String(value || DEFAULT_TERMINAL_FONT_SIZE);
     },
+    setHorizontalPadding(value) {
+      if (elements.horizontalPaddingInput) elements.horizontalPaddingInput.value = String(value);
+    },
     setCursorStyle(value) {
-      if (elements.cursorStyleSelect) elements.cursorStyleSelect.value = value;
+      setSelectValue(elements.cursorStyleSelect, value);
     },
     setMobileShortcutsScrolling(scrolling) {
       elements.mobileShortcutsPanel?.classList.toggle("is-scrolling", scrolling);
@@ -573,7 +598,7 @@ export function createSettingsView({
         mobilePixelScroll: [elements.mobilePixelScrollToggle],
         mobileDoubleTapReminder: [elements.mobileDoubleTapReminderToggle],
         mobileShortcuts: [elements.mobileShortcutAddButton, elements.mobileShortcutResetButton, ...Array.from(elements.mobileShortcutList?.querySelectorAll?.("button") || [])],
-        desktopShortcuts: [elements.desktopShortcutAddButton, elements.desktopShortcutResetButton, ...Array.from(elements.desktopShortcutList?.querySelectorAll?.("button") || [])],
+        desktopShortcuts: [elements.desktopPresetSelect, elements.desktopPresetAddButton, elements.desktopPresetDeleteButton, elements.desktopShortcutAddButton, elements.desktopShortcutResetButton, ...Array.from(elements.desktopShortcutList?.querySelectorAll?.("button") || [])],
       };
       for (const item of map[kind] || []) if (item) item.disabled = saving;
     },
@@ -688,10 +713,7 @@ export function createSettingsView({
       if (elements.desktopShortcutAltInput) elements.desktopShortcutAltInput.checked = event.altKey;
       if (elements.desktopShortcutShiftInput) elements.desktopShortcutShiftInput.checked = event.shiftKey;
       if (elements.desktopShortcutCommandInput) elements.desktopShortcutCommandInput.checked = event.metaKey;
-      if (elements.desktopShortcutKeySelect) {
-        elements.desktopShortcutKeySelect.value = key;
-        if (elements.desktopShortcutKeySelect.value !== key) elements.desktopShortcutKeySelect.value = "tab";
-      }
+      setSelectValue(elements.desktopShortcutKeySelect, key, "tab");
       view.syncDesktopShortcutCapture();
       return true;
     },

@@ -114,14 +114,18 @@ export function createAppBootstrapController({
       });
     } else if (workspaceOutcome.error) {
       cancelPreparation("bootstrap_workspace_failed");
-      if (!protocolUpdateRequired) {
-        scheduleWorkspaceRetry({
+      const error = workspaceOutcome.error;
+      const retryScheduled = !protocolUpdateRequired && error.retryable !== false
+        && scheduleWorkspaceRetry({
           focus: true,
           instanceName: getActiveName(),
           generation: getActiveGeneration(),
         });
+      if (retryScheduled && error.retryable === true) {
+        appendStartupTrace("工作区请求暂时失败，已安排重试", error.message);
+      } else {
+        showToast(error.message || "Workspace is temporarily unavailable. Retrying.");
       }
-      showToast(workspaceOutcome.error.message || "Workspace is temporarily unavailable. Retrying.");
     } else {
       applyWorkspace(workspaceOutcome.result, { focus: true });
       if (getTabCount() === 0) cancelPreparation("bootstrap_empty_workspace");

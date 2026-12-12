@@ -1,5 +1,5 @@
 import { installFullscreenTuiDesktopSelectionAdapter } from "../common/index.js";
-import { isClaudeFullscreenTouchCandidate } from "./claude_fullscreen_touch.js";
+import { isClaudeTerminalIdentity } from "./identity.js";
 
 export const isClaudeFullscreenDesktopSelectionCandidate = (
   session,
@@ -10,7 +10,7 @@ export const isClaudeFullscreenDesktopSelectionCandidate = (
     applicationModifier = false,
   } = {},
 ) => (
-  isClaudeFullscreenTouchCandidate(session, { mouseTracking })
+  isClaudeTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 0
   && touchSelectionLayout !== true
   && applicationModifier !== true

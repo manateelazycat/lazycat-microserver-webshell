@@ -9,35 +9,23 @@ import {
   createCodexThemeAdapter,
   resolveCodexKeyInput,
   resolveCodexShortcutInput,
-  installCodexFullscreenTouchAdapter,
   installCodexFullscreenContextMenuAdapter,
   installCodexFullscreenDesktopSelectionAdapter,
-  isCodexFullscreenTouchCandidate,
   isCodexFullscreenContextMenuCandidate,
   isCodexFullscreenDesktopSelectionCandidate,
   installClaudeFullscreenContextMenuAdapter,
   isClaudeFullscreenContextMenuCandidate,
   installClaudeFullscreenDesktopSelectionAdapter,
   isClaudeFullscreenDesktopSelectionCandidate,
-  installClaudeFullscreenTouchAdapter,
   createTerminalTUIAdapterInstaller,
   installGrokFullscreenContextMenuAdapter,
   installGrokFullscreenDesktopSelectionAdapter,
-  installGrokFullscreenTouchAdapter,
-  installHerdrFullscreenTouchAdapter,
-  installOpencodeFullscreenTouchAdapter,
   installOpencodeFullscreenContextMenuAdapter,
   installOpencodeFullscreenDesktopSelectionAdapter,
-  installPiFullscreenTouchAdapter,
-  isClaudeFullscreenTouchCandidate,
   isGrokFullscreenContextMenuCandidate,
   isGrokFullscreenDesktopSelectionCandidate,
-  isGrokFullscreenTouchCandidate,
-  isHerdrFullscreenTouchCandidate,
-  isOpencodeFullscreenTouchCandidate,
   isOpencodeFullscreenContextMenuCandidate,
   isOpencodeFullscreenDesktopSelectionCandidate,
-  isPiFullscreenTouchCandidate,
 } from "./terminal/tui_adapters/index.js";
 import {
   createDiagnosticsController,
@@ -179,10 +167,10 @@ import {
   createAppRuntimeRecoveryController,
   createAppShortcutController,
   createDialogController,
-  createMobileSelectController,
   createServerRevisionController,
 } from "./app/index.js";
 import { createSVGIconFactory } from "./ui/icons/index.js";
+import { createSelectController } from "./ui/select_controller.js";
 import { createI18nRuntime } from "./i18n.js";
 import {
   isIndependentClient,
@@ -203,7 +191,15 @@ export function startGlobalRuntime() {
   if (typeof globalThis !== "undefined") {
     globalThis.$t = i18n.t;
   }
-  restoreInitialWorkspaceLocation({ windowObject: window, searchParams: params });
+  const hadRequestedTarget = Boolean((params.get("target") || params.get("name") || "").trim());
+  const restoredFromStorage = restoreInitialWorkspaceLocation({ windowObject: window, searchParams: params });
+  const restoredWorkspace = params.get("workspace_restore") === "1" || (restoredFromStorage && !hadRequestedTarget);
+  if (params.has("workspace_restore")) {
+    params.delete("workspace_restore");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("workspace_restore");
+    window.history.replaceState(window.history.state, "", url);
+  }
   const isEmbedMode = params.has("embed");
   document.body?.classList.toggle("is-embed-mode", isEmbedMode);
   const startupDiagnostics = createStartupDiagnostics();
@@ -312,9 +308,14 @@ export function startGlobalRuntime() {
   const getActiveGeneration = () => workspaceTargetController?.getGeneration() ?? 0;
   const setActiveInstanceName = (name) => workspaceTargetController?.setActiveName(name) ?? 0;
   let activeWorkspaceGeneration = "";
+  let workspaceSupportsSnapshotCheckpoints = false;
+  let workspaceSupportsMovingPanes = false;
   const getWorkspaceGeneration = () => activeWorkspaceGeneration;
   const setWorkspaceGenerationFromState = (state) => {
     requireManagedClientWorkspace(state);
+    workspaceSupportsSnapshotCheckpoints = Array.isArray(state?.agent_capabilities)
+      && state.agent_capabilities.includes("ghostty_snapshot_v1");
+    workspaceSupportsMovingPanes = state?.agent_capabilities?.includes("move_pane_to_existing_tab") === true;
     const next = String(state?.workspace_generation || "").trim();
     if (next === activeWorkspaceGeneration) {
       return false;
@@ -430,7 +431,7 @@ export function startGlobalRuntime() {
   let agentProtocolUpdate = null;
   let suppressBeforeUnloadOnce = false;
   let suppressBeforeUnloadResetTimer = 0;
-  let mobileSelect = null;
+  let customSelect = null;
   let dialogController = null;
   let layoutController = null;
   let settings = null;
@@ -450,10 +451,11 @@ export function startGlobalRuntime() {
     getActiveName,
     getActiveTabId,
     getActiveGeneration,
-    hasTab: (tabId) => tabs.has(tabId),
+    getTabById: (tabId) => tabs.get(tabId),
     isCurrentRequest: (name, generation) => isCurrentInstanceRequest(name, generation),
     getRecentTabIds: () => workspaceTabNavigation?.getRecentTabIds() || [],
     postWorkspaceAction: (action, payload, options) => postWorkspaceAction(action, payload, options),
+    logWarning: (...args) => appendDebugWarning(...args),
     updateWorkspaceLocation: (state) => terminalOverview?.updateWorkspaceLocation(state),
   });
   const updateLocationName = (name, options) => workspacePersistence.updateLocationName(name, options);
@@ -463,7 +465,7 @@ export function startGlobalRuntime() {
   const readRestartTabForName = (name) => workspacePersistence.readRestartTabForName(name);
   const clearRestartTabForReload = () => workspacePersistence.clearRestartTabForReload();
   const rememberRestartTabForReload = (name, tabId) => workspacePersistence.rememberRestartTabForReload(name, tabId);
-  const persistActiveWorkspaceTab = (tabId) => workspacePersistence.persistActiveWorkspaceTab(tabId);
+  const persistActiveWorkspaceSelection = (tabId, paneId) => workspacePersistence.persistActiveWorkspaceSelection(tabId, paneId);
 
   const terminalOptions = (overrides = {}) => ({
     ...terminalOptionsBase,
@@ -540,6 +542,7 @@ export function startGlobalRuntime() {
   });
   const terminalBackend = createTerminalBackendManager({
     wasmURL: ghosttyWASMURL,
+    drainGeneratedResponses: (session) => terminalInput?.drainGeneratedResponses(session),
     diagnosticsEnabled: () => diagnostics.isInitializationCollecting() || diagnostics.isByteIOLogEnabled(),
     resizeDiagnosticsEnabled: () => diagnostics.isTerminalRenderCaptureEnabled(),
     recordEvent: recordTerminalSessionEvent,
@@ -593,7 +596,7 @@ export function startGlobalRuntime() {
     onInstancesChange: () => desktopWorkspace?.handleInstancesChange(),
     onSameTargetNavigation: (nextTab) => {
       if (nextTab && tabs.has(nextTab)) {
-        workspacePersistence.withLocationUpdateSuppressed(() => setActiveTab(nextTab));
+        workspacePersistence.withLocationUpdateSuppressed(() => setActiveTab(nextTab, { resizeForSelection: true }));
       }
     },
     consumePopState: () => terminalOverview?.consumeHistoryBack() === true,
@@ -664,11 +667,12 @@ export function startGlobalRuntime() {
     confirmDelete: (message, options) => confirmDialog(message, options),
     confirmPublicAccess: (message, options) => confirmDialog(message, options),
     openURL: (url) => terminalLinks.open(url),
-    closeSelect: () => closeMobileCustomSelect(),
+    closeSelect: () => closeCustomSelect(),
   });
   const attachments = createAttachmentsController({
     documentObject: document,
     windowObject: window,
+    getActiveSession: () => activeSession(),
     getContext: () => ({
       targetName: getActiveName(),
       isClient: isClientInstanceName(getActiveName()),
@@ -687,8 +691,11 @@ export function startGlobalRuntime() {
     showToast: (message) => showToast(message),
     copyText: (text) => terminalClipboard?.copyText(text) || false,
     isMobileLayout: () => isMobileLayout(),
-    shouldPasteSelectedFiles: () => isMobileLayout() || isTouchShortcutLayout(),
-    ingestSelectedFiles: (files) => appPaste?.handleDroppedFiles(activeSession(), files) || { handled: false },
+    shouldChooseUploadSource: () => !isForcePCModeActive() && (
+      isMobileLayout() || isAndroidPlatform(navigator) || isIOSPlatform(navigator)
+    ),
+    shouldPasteSelectedFiles: () => usesMobilePaste(),
+    ingestSelectedFiles: (files, session) => appPaste?.handleDroppedFiles(session, files) || { handled: false },
     measureTask: (name, task) => measurePerformanceTask(name, task),
     recordPerformanceTask: (name, duration) => recordPerformanceTask(name, duration),
     now: () => performanceTaskNow(),
@@ -708,8 +715,9 @@ export function startGlobalRuntime() {
       devices.closePanel({ focus: false });
       instances.closeSwitcher();
     },
-    closeCustomSelect: () => closeMobileCustomSelect(),
+    closeCustomSelect: () => closeCustomSelect(),
     confirmAction: (message, options) => confirmDialog(message, options),
+    promptPresetName: () => promptDialog("添加快捷键预设", ""),
     focusTerminal: () => activeSession()?.term?.focus(),
     showToast: (message) => showToast(message),
     measureTask: (name, task) => measurePerformanceTask(name, task),
@@ -728,6 +736,9 @@ export function startGlobalRuntime() {
     onTerminalCursorStyleChange: (style) => terminalRenderer?.applyCursorStyle(style),
     onTerminalSmoothCursorChange: () => terminalRenderer?.refreshCursorMotions(),
     onTerminalFontSizeChange: (fontSize) => terminalMetrics?.applyFontSize(fontSize),
+    onTerminalHorizontalPaddingChange: (value) => {
+      terminalArea.style.setProperty("--terminal-horizontal-padding", `${value}px`);
+    },
     onTerminalScrollbackChange: (previousScrollback, nextScrollback) => (
       terminalMetrics?.applyScrollbackChange(previousScrollback, nextScrollback)
     ),
@@ -771,7 +782,8 @@ export function startGlobalRuntime() {
     setPresentationReady: (session, ready) => terminalPresentation?.setReady(session, ready),
     ensurePresentation: (session, options) => terminalPresentation?.ensure(session, options),
     flushPendingInput: (session) => terminalInput?.flushPending(session),
-    onReplayReady: () => {
+    onReplayReady: (session) => {
+      terminalResize?.resumeSelectionResize(session);
       if (isClientInstanceName(getActiveName())) {
         terminalTransportRuntime?.syncConnectionDemands({ reason: "replay_ready" });
       }
@@ -1068,7 +1080,7 @@ export function startGlobalRuntime() {
     getActiveSession: () => activeSession(),
     getSessions: () => getAllSessions(),
     hasActivePanes: () => Boolean(currentTab()?.panes.size),
-    claimActiveTabForCurrentDevice: (options) => terminalResize?.claimActiveTabForCurrentDevice(options),
+    resizeActiveTabForCurrentDevice: (options) => terminalResize?.resizeActiveTabForCurrentDevice(options),
     resetHostViewport: (session, options) => terminalIME?.resetHostViewport(session, options),
     positionInput: (session) => terminalIME?.positionInput(session),
     updateSelectionHandles: (session) => terminalSelection?.updateHandles(session),
@@ -1099,6 +1111,7 @@ export function startGlobalRuntime() {
     },
     reassertSessionSize: (session) => terminalResize?.reassertSize(session, { force: true }),
     focusForNativePaste: (session) => terminalIME?.focusForNativePaste(session),
+    usesNativePasteFallback: () => usesMobilePaste(),
     pasteFiles: (session, files) => appPaste?.handleClipboardFiles(session, files).completion || false,
     prepareSelectionManager: (session) => terminalSelection?.prepareManager(session),
     dragThresholdPx: desktopSelectionCopyMoveThresholdPx,
@@ -1194,6 +1207,10 @@ export function startGlobalRuntime() {
     closeOtherTabs: (tabId) => closeOtherTabs(tabId),
     splitPane: (tabId, paneId, direction) => splitPane(tabId, paneId, direction),
     movePaneToNewTab: (tabId, paneId) => movePaneToNewTab(tabId, paneId),
+    canMovePaneToExistingTab: () => workspaceSupportsMovingPanes,
+    movePaneToExistingTab: (tabId, paneId, targetTabId) => workspaceTabController.movePaneToExistingTab(tabId, paneId, targetTabId),
+    getNeighboringPane: (tab, paneId, direction) => workspaceLayout.getNeighboringPane(tab, paneId, direction),
+    movePaneInDirection: (tab, paneId, direction) => workspaceLayout.movePaneInDirection(tab, paneId, direction),
     closePane: (tabId, paneId) => closePane(tabId, paneId),
     closeTab: (tabId) => closeTab(tabId),
     openTheme: () => settings?.openTheme(),
@@ -1224,14 +1241,7 @@ export function startGlobalRuntime() {
     clearSelection: (session) => terminalSelection?.clear(session),
     sendInput: (session, data) => terminalInput?.sendOrQueue(session, data),
     reassertSize: (session, event) => terminalResize?.reassertSizeForMouse(session, event),
-    isTouchLayout: () => isTouchShortcutLayout(),
-    requiresTouchKeyboardDoubleTap: () => requiresTouchKeyboardDoubleTap(),
-    isDeferredTouchClickSession: (session) => isGrokTerminalSession(session),
-    isKeyboardClaimed: (event) => terminalIME?.isKeyboardClaimed(event) === true,
-    shouldPreserveTouchDefault: (event) => terminalIME?.shouldPreserveTouchDefault?.(event) === true,
     registerSessionCleanup: (session, cleanup) => terminalSessionController?.addCleanup(session, cleanup),
-    moveThresholdPx: touchShortcutMoveThresholdPx,
-    tapDurationMs: mobileKeyboardDoubleTapDelayMs,
   });
 
   terminalSelection = createTerminalSelectionController({
@@ -1253,6 +1263,7 @@ export function startGlobalRuntime() {
       }
     },
     markContextMenuCandidate: (touch) => markTerminalTouchContextMenuCandidate(touch),
+    onTouchSelectionFeedback: () => mobileShortcutsController?.playIOSGestureFeedback(),
     hasMouseTracking: (session) => terminalMouse?.hasTracking(session) === true,
     isRenderAllowed: (session) => terminalPresentation.isRenderAllowed(session),
     copyCurrentSelection: (session) => terminalClipboard?.copyCurrentSelection(session),
@@ -1333,7 +1344,8 @@ export function startGlobalRuntime() {
       windowObject: window,
       navigatorObject: navigator,
       logInfo: (...args) => console.info(...args),
-      logWarning: (...args) => console.warn(...args),
+      logWarning: (...args) => appendDebugWarning(...args),
+      onError: (error) => showToast(error.message),
     },
   });
   const requestWorkspaceRefresh = (options) => workspaceRefresh.request(options);
@@ -1398,23 +1410,17 @@ export function startGlobalRuntime() {
   const isForcePCModeActive = () => layoutController?.isForcePCModeActive() === true;
   const isMobileLayout = () => layoutController?.isMobileLayout() === true;
   const isTouchShortcutLayout = () => layoutController?.isTouchShortcutLayout() === true;
+  const usesMobilePaste = () => !isForcePCModeActive() && (
+    isMobileLayout() || isTouchShortcutLayout() || isAndroidPlatform(navigator) || isIOSPlatform(navigator)
+  );
   const isDesktopShortcutBarLayout = () => layoutController?.isDesktopShortcutBarLayout() === true;
   const isTouchSelectionLayout = () => layoutController?.isTouchSelectionLayout() === true;
   const requiresTouchKeyboardDoubleTap = () => layoutController?.requiresTouchKeyboardDoubleTap() === true;
   const syncForcePCModeState = () => layoutController?.syncForcePCModeState() === true;
 
-  const isMobileCustomSelectLayout = () => layoutController?.isMobileCustomSelectLayout() === true;
-  mobileSelect = createMobileSelectController({
-    documentObject: document,
-    windowObject: window,
-    isEnabled: isMobileCustomSelectLayout,
-    HTMLSelectElementCtor: globalThis.HTMLSelectElement,
-    HTMLElementCtor: globalThis.HTMLElement,
-    EventCtor: globalThis.Event,
-  });
-  const closeMobileCustomSelect = (options = {}) => mobileSelect?.close(options);
-  const syncMobileCustomSelectPosition = () => mobileSelect?.syncPosition();
-  const installMobileCustomSelects = () => mobileSelect?.install();
+  customSelect = createSelectController({ documentObject: document, windowObject: window });
+  const closeCustomSelect = () => customSelect?.close();
+  const syncCustomSelectPosition = () => customSelect?.syncPosition();
 
   const syncTerminalMobilePixelScroll = (session) => layoutController?.syncTerminalMobilePixelScroll(session) === true;
   const syncTabMobilePixelScroll = (tab) => layoutController?.syncTabMobilePixelScroll(tab) === true;
@@ -1429,7 +1435,7 @@ export function startGlobalRuntime() {
     getTabs: () => tabs.values(),
     closeMobileActionSheet: () => closeMobileActionSheet(),
     closeMobileCloseConfirm: (value) => closeMobileCloseConfirm(value),
-    closeMobileCustomSelect: () => closeMobileCustomSelect(),
+    closeCustomSelect: () => closeCustomSelect(),
     hideSelection: () => terminalSelection?.hide(),
     handleViewportLayoutChange: () => terminalViewport?.handleLayoutChange(),
     resizeActiveTabForCurrentDevice: () => terminalResize?.resizeActiveTabForCurrentDevice(),
@@ -1450,7 +1456,7 @@ export function startGlobalRuntime() {
     getTabs: () => tabs,
     getActiveTabId,
     getActiveName,
-    activateTab: (tabId) => setActiveTab(tabId),
+    activateTab: (tabId) => setActiveTab(tabId, { resizeForSelection: true }),
     showToast: (message) => showToast(message),
   });
   const getOrderedTabs = () => workspaceTabNavigation.getOrderedTabs();
@@ -1477,7 +1483,7 @@ export function startGlobalRuntime() {
     getActiveGeneration,
     getActiveTabId,
     getOrderedTabs,
-    switchTarget: (name) => instances.switchTo(name),
+    switchTarget: (name, options) => instances.switchTo(name, options),
     refreshActiveWorkspace: (name) => refreshWorkspaceWithRetry({
       instanceName: name, generation: getActiveGeneration(), focus: false,
     }),
@@ -1569,9 +1575,10 @@ export function startGlobalRuntime() {
       || terminalSelection?.isSheetOpen() === true
     ),
     createTab: () => createUserTab(),
-    activateTab: (tabId) => setActiveTab(tabId),
+    activateTab: (tabId) => setActiveTab(tabId, { resizeForSelection: true }),
     closeTab: (tabId) => closeTab(tabId),
     canReorderTabs: () => !desktopWorkspace?.isActive() && workspaceTabReorder?.isSupported() === true,
+    onTouchReorderStart: () => mobileShortcutsController?.playIOSGestureFeedback(),
     reorderTab: (tabId, beforeTabId) => postWorkspaceAction("reorder_tab", {
       tab_id: tabId,
       before_tab_id: beforeTabId,
@@ -1584,7 +1591,9 @@ export function startGlobalRuntime() {
     measureTask: (name, task) => measurePerformanceTask(name, task),
   });
 
-  const setActiveTabByOffset = (offset) => workspaceTabNavigation.activateByOffset(offset);
+  const setActiveTabByOffset = (offset) => desktopWorkspace?.isActive()
+    ? desktopWorkspace.selectAdjacentSession(offset)
+    : workspaceTabNavigation.activateByOffset(offset);
   const setActiveTabByIndex = (index) => workspaceTabNavigation.activateByIndex(index);
 
   workspacePaneActivation = createWorkspacePaneActivationController({
@@ -1604,13 +1613,12 @@ export function startGlobalRuntime() {
     syncCursorBlinkState: () => syncCursorBlinkState(),
     updateSelectionHandles: (session) => terminalSelection?.updateHandles(session),
     schedulePaneResize: (session, options, scheduleOptions) => terminalResize?.schedulePane(session, options, scheduleOptions),
-    claimCurrentDeviceSize: (session, options) => terminalResize?.claimForCurrentDevice(session, options),
     presentationIsCurrent: (session) => terminalPresentation?.isCurrent(session) === true,
     cancelPendingRender: (term) => terminalPresentation?.cancelPendingRender(term),
     connectPendingSession: (session) => terminalTransportRuntime?.connectPendingSession(session),
     checkSessionHealth: (session, options) => terminalSessionConnection?.checkHealth(session, options),
     syncConnectionDemands: (options) => terminalTransportRuntime?.syncConnectionDemands(options),
-    postWorkspaceAction: (action, payload, options) => postWorkspaceAction(action, payload, options),
+    persistActivePane: persistActiveWorkspaceSelection,
     showToast: (message) => showToast(message),
     lifecycleOptions: { windowObject: window },
   });
@@ -1618,6 +1626,9 @@ export function startGlobalRuntime() {
   workspaceLayout = createWorkspaceLayoutController({
     getCurrentTab: () => currentTab(),
     setActivePane: (tab, paneId) => setActivePane(tab, paneId),
+    updateLayout: (tab, paneId, layout) => postWorkspaceAction("update_layout", {
+      tab_id: tab.id, pane_id: paneId, active_pane_id: paneId, layout,
+    }),
   });
 
   const terminalThemePayload = () => appearance.getTerminalThemePayload();
@@ -1701,13 +1712,10 @@ export function startGlobalRuntime() {
     hasMouseTracking: (session) => terminalMouse?.hasTracking(session) === true,
     isTouchSelectionLayout: () => isTouchSelectionLayout(),
     shouldSuppressContextMenu: (event) => shouldSuppressTerminalContextMenu(event),
-    claudeTouchCandidate: isClaudeFullscreenTouchCandidate,
     claudeContextMenuCandidate: isClaudeFullscreenContextMenuCandidate,
     claudeDesktopSelectionCandidate: isClaudeFullscreenDesktopSelectionCandidate,
-    codexTouchCandidate: isCodexFullscreenTouchCandidate,
     codexContextMenuCandidate: isCodexFullscreenContextMenuCandidate,
     codexDesktopSelectionCandidate: isCodexFullscreenDesktopSelectionCandidate,
-    grokTouchCandidate: isGrokFullscreenTouchCandidate,
     grokContextMenuCandidate: isGrokFullscreenContextMenuCandidate,
     grokDesktopSelectionCandidate: isGrokFullscreenDesktopSelectionCandidate,
     opencodeContextMenuCandidate: isOpencodeFullscreenContextMenuCandidate,
@@ -1717,9 +1725,6 @@ export function startGlobalRuntime() {
   const terminalLocationDescription = (session) => (
     terminalPolicy?.terminalLocationDescription(session) || ""
   );
-  const isGrokTerminalSession = (session) => terminalPolicy?.isGrokTerminalSession(session) === true;
-  const isClaudeFullscreenTouchSession = (session) => terminalPolicy?.isClaudeFullscreenTouchSession(session) === true;
-  const isCodexFullscreenTouchSession = (session) => terminalPolicy?.isCodexFullscreenTouchSession(session) === true;
   const isCodexFullscreenContextMenuEvent = (session, event) => terminalPolicy?.isCodexFullscreenContextMenuEvent(session, event) === true;
   const isCodexFullscreenDesktopSelectionEvent = (session, event) => terminalPolicy?.isCodexFullscreenDesktopSelectionEvent(session, event) === true;
   const isClaudeFullscreenContextMenuEvent = (session, event) => terminalPolicy?.isClaudeFullscreenContextMenuEvent(session, event) === true;
@@ -1770,8 +1775,6 @@ export function startGlobalRuntime() {
     ElementCtor: globalThis.Element,
     isTouchShortcutLayout: () => isTouchShortcutLayout(),
     isMobileMenuOpen: () => terminalInteraction?.isMobileOpen() === true,
-    isClaudeTouchSession: (session) => isClaudeFullscreenTouchSession(session),
-    isCodexTouchSession: (session) => isCodexFullscreenTouchSession(session),
     isCodexContextMenuEvent: (session, event) => isCodexFullscreenContextMenuEvent(session, event),
     isCodexDesktopSelectionEvent: (session, event) => isCodexFullscreenDesktopSelectionEvent(session, event),
     isClaudeContextMenuEvent: (session, event) => isClaudeFullscreenContextMenuEvent(session, event),
@@ -1788,24 +1791,14 @@ export function startGlobalRuntime() {
     getTabById: (tabId) => tabs.get(tabId),
     markContextMenuCandidate: (touch) => markTerminalTouchContextMenuCandidate(touch),
     registerCleanup: (session, callback) => terminalSessionController?.addCleanup(session, callback),
-    installClaudeFullscreenTouchAdapter,
-    installCodexFullscreenTouchAdapter,
     installCodexFullscreenContextMenuAdapter,
     installCodexFullscreenDesktopSelectionAdapter,
-    installOpencodeFullscreenTouchAdapter,
     installOpencodeFullscreenContextMenuAdapter,
     installOpencodeFullscreenDesktopSelectionAdapter,
-    installHerdrFullscreenTouchAdapter,
-    installPiFullscreenTouchAdapter,
     installClaudeFullscreenContextMenuAdapter,
     installClaudeFullscreenDesktopSelectionAdapter,
-    installGrokFullscreenTouchAdapter,
     installGrokFullscreenContextMenuAdapter,
     installGrokFullscreenDesktopSelectionAdapter,
-    isOpencodeFullscreenTouchCandidate,
-    isHerdrFullscreenTouchCandidate,
-    isPiFullscreenTouchCandidate,
-    isGrokFullscreenTouchCandidate,
     moveThresholdPx: touchShortcutMoveThresholdPx,
     longPressDelayMs: touchSelectionLongPressDelayMs,
     desktopSelectionMoveThresholdPx: desktopSelectionCopyMoveThresholdPx,
@@ -1889,8 +1882,6 @@ export function startGlobalRuntime() {
     isReplayCommitted: (session) => terminalReplay.isCommitted(session),
     isSocketOpen: (session) => session?.socket?.readyState === WebSocket.OPEN,
     getCurrentLease: (session) => terminalTransportRuntime?.currentLease(session) || null,
-    getResizeSize: (session) => terminalResize.size(session),
-    normalizeResizeEpoch: (value) => terminalResize.normalizeEpoch(value),
     getThemePayload: () => terminalThemePayload(),
     getBufferedAmount: (session) => Number(session?.socket?.bufferedAmount || 0),
     checkConnectionHealth: (session, options) => terminalSessionConnection.checkHealth(session, options),
@@ -1903,7 +1894,6 @@ export function startGlobalRuntime() {
     appendDebugError: (title, details) => appendDebugError(title, details),
     holdCursorVisible: (session) => holdTerminalCursorVisible(session),
     reassertSize: (session) => terminalResize.reassertSize(session),
-    claimCurrentDeviceSize: (session) => terminalResize.claimForCurrentDevice(session),
     registerSessionCleanup: (session, cleanup) => terminalSessionController?.addCleanup(session, cleanup),
   });
 
@@ -1936,7 +1926,7 @@ export function startGlobalRuntime() {
       terminalTUIAdapterInstaller?.cancelTouchInteraction(session);
     },
     reassertSize: (session, options) => terminalResize?.reassertSize(session, options),
-    claimCurrentDeviceSize: (session) => terminalResize?.claimForCurrentDevice(session),
+    claimFromTerminalGesture: (session, event) => terminalResize?.claimFromTerminalGesture(session, event),
     scrollToBottom: (session) => scrollTerminalToBottomForUserInput(session),
     sendInput: (session, data) => terminalInput?.sendOrQueue(session, data),
     pasteText: (session, text) => terminalClipboard?.pasteSession(session, text),
@@ -1949,6 +1939,7 @@ export function startGlobalRuntime() {
     registerSessionCleanup: (session, cleanup) => terminalSessionController?.addCleanup(session, cleanup),
     moveThresholdPx: touchShortcutMoveThresholdPx,
     doubleTapDelayMs: mobileKeyboardDoubleTapDelayMs,
+    longPressDelayMs: touchSelectionLongPressDelayMs,
   });
 
   const preInputAttachmentsAPI = createAttachmentsAPI({ baseURL: window.location.href });
@@ -2039,7 +2030,6 @@ export function startGlobalRuntime() {
     cancelPendingRender: (term) => terminalPresentation.cancelPendingRender(term),
     schedulePresentationValidation: (session) => terminalPresentation.scheduleValidation(session),
     armReplayGeneratedSuppression: (session) => terminalInput?.armReplayGeneratedSuppression(session),
-    drainGeneratedResponses: (session) => terminalInput?.drainGeneratedResponses(session),
     resetHostViewport: (session, options) => terminalIME?.resetHostViewport(session, options),
     positionInput: (session) => terminalIME?.positionInput(session),
     recoverQueueTurnAck: (session) => terminalHealth.fail(session, "Terminal queue turn acknowledgement failed."),
@@ -2071,6 +2061,7 @@ export function startGlobalRuntime() {
   });
 
   const sessionProtocolOptions = {
+    supportsSnapshotCheckpoints: () => workspaceSupportsSnapshotCheckpoints,
     isByteIOLogEnabled: () => diagnostics.isByteIOLogEnabled(),
     documentObject: document,
     navigatorObject: navigator,
@@ -2143,9 +2134,9 @@ export function startGlobalRuntime() {
     isApplyingWorkspaceState,
     setActivePane: (tab, paneId, options) => setActivePane(tab, paneId, options),
     resizeTab: (tab) => terminalResize?.resizeTab(tab),
-    beginTabInteractiveResize: (tab) => terminalResize?.beginTabInteractiveResize(tab),
-    updateTabInteractiveResize: (tab) => terminalResize?.updateTabInteractiveResize(tab),
-    endTabInteractiveResize: (tab) => terminalResize?.endTabInteractiveResize(tab),
+    beginTabInteractiveResize: (tab, options) => terminalResize?.beginTabInteractiveResize(tab, options),
+    updateTabInteractiveResize: (tab, options) => terminalResize?.updateTabInteractiveResize(tab, options),
+    endTabInteractiveResize: (tab, options) => terminalResize?.endTabInteractiveResize(tab, options),
     postWorkspaceAction: (action, payload, options) => postWorkspaceAction(action, payload, options),
     showToast: (message) => showToast(message),
   });
@@ -2313,6 +2304,8 @@ export function startGlobalRuntime() {
     refreshAndConfirmClose: (panes, message) => workspaceActivity.refreshAndConfirmClose(panes, message),
     targetPanesFromTab: (tab) => workspaceActivity.targetPanesFromTab(tab),
     postWorkspaceAction: (action, payload) => postWorkspaceAction(action, payload),
+    refreshWorkspace,
+    translate: (message) => globalThis.$t?.(message) || message,
     promptRename: (title, value) => promptDialog(desktopWorkspace?.isActive() ? "重命名会话" : title, value),
     commitTabRename: (tabId, label, options) => workspaceTabLabels?.commitTabRename(tabId, label, options),
     showToast: (message) => showToast(message),
@@ -2331,7 +2324,10 @@ export function startGlobalRuntime() {
   const moveTab = (tabId, position) => workspaceTabController.moveTab(tabId, position);
 
   workspaceTabActivation = createWorkspaceTabActivationController({
-    beforeActivate: (previous, next) => terminalSurfaces.beforeActivate(previous, next),
+    beforeActivate: (previous, next) => {
+      if (previous !== next) terminalResize.cancelSelectionResize(previous);
+      terminalSurfaces.beforeActivate(previous, next);
+    },
     onActivated: (tab, previous) => terminalSurfaces.activate(tab, previous),
     onCleared: () => terminalSurfaces.clear(),
     finishLayoutInteraction: () => {
@@ -2360,9 +2356,8 @@ export function startGlobalRuntime() {
     scrollTabButtonIntoView: (button) => scrollTabButtonIntoView(button),
     scheduleOverviewRender: scheduleWorkspaceNavigationRender,
     scheduleVisibleTabResize: (tab, options) => terminalResize.scheduleVisibleTab(tab, options),
-    claimVisibleTabSize: (tab, options) => terminalResize.claimTabForCurrentDevice(tab, options),
     syncConnectionDemands: (options) => terminalTransportRuntime?.syncConnectionDemands(options),
-    persistActiveTab: (tabId) => persistActiveWorkspaceTab(tabId),
+    persistActiveTab: persistActiveWorkspaceSelection,
     showToast: (message) => showToast(message),
   });
   const setActiveTab = (tabId, options) => {
@@ -2382,6 +2377,11 @@ export function startGlobalRuntime() {
     readRestartTabForName: (name) => readRestartTabForName(name),
     clearRestartTabForReload: () => clearRestartTabForReload(),
     readRequestedTab: () => new URLSearchParams(window.location.search).get("tab") || "",
+    // A top-level navigation opens a terminal. An Android WebShell can also
+    // remount after a screen change while restoring an existing workspace.
+    resizeOnInitialNavigation: !restoredWorkspace && !isEmbedMode && window === window.top
+      && window.performance?.getEntriesByType?.("navigation")[0]?.type === "navigate",
+    resizeOnMount: !isEmbedMode && isAndroidPlatform(navigator),
     setWorkspaceGenerationFromState: (state) => setWorkspaceGenerationFromState(state),
     closeTab: (tabId, options) => closeTab(tabId, options),
     createTab: (options) => createTab(options),
@@ -2418,6 +2418,7 @@ export function startGlobalRuntime() {
     isTouchReorderLayout: () => (
       isForcePCModeActive() || (isTouchShortcutLayout() && !isMobileLayout())
     ),
+    onTouchReorderStart: () => mobileShortcutsController?.playIOSGestureFeedback(),
     isRenaming: (tabId) => workspaceTabLabels?.isRenaming(tabId) === true,
     postWorkspaceAction: (action, payload, options) => postWorkspaceAction(action, payload, options),
     refreshWorkspace: (options) => refreshWorkspace(options),
@@ -2431,6 +2432,8 @@ export function startGlobalRuntime() {
     hideStartupError: () => hideStartupErrorPanel(),
     invalidateWorkspaceGeneration: () => {
       activeWorkspaceGeneration = "";
+      workspaceSupportsSnapshotCheckpoints = false;
+      workspaceSupportsMovingPanes = false;
     },
     syncNetworkSockets: (options) => syncTerminalNetworkMonitorSockets(options),
     onTargetChange: ({ previousName, name }) => {
@@ -2447,6 +2450,7 @@ export function startGlobalRuntime() {
       attachments.handleTargetChange();
       preInput?.syncContext();
     },
+    setOpeningResize: (generation, requested) => workspaceStateApply.setOpeningResize(generation, requested),
     resetWorkspace: () => workspaceTabController?.resetForInstance(),
     updateLocation: (name, options) => updateLocationName(name, options),
     refreshWorkspaceWithRetry: (options) => workspaceRefresh?.refreshWithRetry(options),
@@ -2473,7 +2477,7 @@ export function startGlobalRuntime() {
     closeUnifiedTransport: (reason) => terminalUnifiedTransport?.close(reason),
     rememberWorkspaceRestoreState: () => rememberWorkspaceRestoreState(),
     resumeDevices: () => devices.handleResume(),
-    claimActiveTabSize: (options) => terminalResize?.claimActiveTabForCurrentDevice(options),
+    resizeActiveTabForCurrentDevice: (options) => terminalResize?.resizeActiveTabForCurrentDevice(options),
     resumeWorkspaceRetry: () => workspaceRefresh?.resumeRetry(),
     refreshWorkspaceActivity: (options) => workspaceActivity?.refreshActivity(options),
     updateSelection: () => terminalSelection?.update(),
@@ -2620,6 +2624,12 @@ export function startGlobalRuntime() {
     splitPane: (tabId, paneId, direction) => splitPane(tabId, paneId, direction),
     closePane: (tabId, paneId) => closePane(tabId, paneId),
     selectPaneInDirection: (direction) => workspaceLayout.selectPaneInDirection(direction),
+    swapRecentTabs: () => swapRecentTabs(),
+    movePaneInDirection: (tab, paneId, direction) => workspaceLayout.movePaneInDirection(tab, paneId, direction),
+    movePaneToNewTab: (tabId, paneId) => movePaneToNewTab(tabId, paneId),
+    choosePaneDestination: (tab, paneId) => terminalInteraction.openPaneDestinationMenu(tab, paneId),
+    isTerminalMenuOpen: () => terminalInteraction.isAnyOpen(),
+    isDialogOpen: () => dialogController?.isDialogOpen() || dialogController?.isMobileConfirmOpen(),
     resolveDesktopShortcutAction: (shortcut) => settings?.resolveDesktopShortcutAction(shortcut) || "",
     handleTerminalFontSizeShortcut: (event) => settings?.handleTerminalFontSizeShortcut(event) === true,
     isAppearancePickerOpen: () => appearance.isPickerOpen(),
@@ -2644,7 +2654,7 @@ export function startGlobalRuntime() {
 
   mobileShortcutsController?.render();
   preInput?.syncContext();
-  installMobileCustomSelects();
+  customSelect.install();
   dialogController.install();
   appCommands.install({
     newTabButton,
@@ -2718,7 +2728,7 @@ export function startGlobalRuntime() {
     shortcutController?.dispose();
     preInput?.dispose();
     mobileShortcutsController?.dispose();
-    mobileSelect?.dispose();
+    customSelect?.dispose();
     layoutController?.dispose();
     dialogController?.dispose();
     if (!keepUpdateUI) feedback?.dispose();
@@ -2751,11 +2761,6 @@ export function startGlobalRuntime() {
         if (devices.handleEscape(event)) {
           return;
         }
-        if (mobileSelect?.isOpen() && event.key === "Escape") {
-          event.preventDefault();
-          closeMobileCustomSelect({ focus: true });
-          return;
-        }
         if (serviceForwarding.handleEscape(event)) {
           return;
         }
@@ -2778,7 +2783,7 @@ export function startGlobalRuntime() {
       },
       onResize: () => {
         layoutController?.scheduleResponsiveLayout();
-        syncMobileCustomSelectPosition();
+        syncCustomSelectPosition();
         if (!isMobileLayout()) {
           closeMobileCloseConfirm(false);
           terminalResize?.scheduleTabLiveGeometry(currentTab());
@@ -2789,7 +2794,7 @@ export function startGlobalRuntime() {
         settings?.handleHostLayoutChange();
         devices.handleResize();
       },
-      onVisualViewportChange: syncMobileCustomSelectPosition,
+      onVisualViewportChange: syncCustomSelectPosition,
       onFontsReady: () => {
         for (const pane of getAllSessions()) {
           refreshTerminalMetrics(pane);

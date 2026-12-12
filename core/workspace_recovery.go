@@ -222,7 +222,7 @@ func newRecoveredTerminalWorkspace(runtime *Runtime, document WorkspaceRecoveryD
 		}
 	}
 	if len(workspace.tabs) == 0 {
-		if err := workspace.createTabLocked("", "", NormalizeCols(cols), NormalizeRows(rows)); err != nil {
+		if err := workspace.createTabLocked("", "", "", NormalizeCols(cols), NormalizeRows(rows)); err != nil {
 			return nil, err
 		}
 		failed = false

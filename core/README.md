@@ -81,8 +81,30 @@ v51 开始，原生运行时状态使用 LightOS LPK 版本并保留产物摘要
 
 Agent v52 开始，本机平台经 hportal 纯 PTY 模块复用底层库，Core 的平台边界、终端帧和 checkpoint 不变。退出结果继续使用真实进程状态；Provider 显式保留 v51 attach/工作区能力，不把新 SDK 网络服务作为依赖。
 
+Agent v62 为 macOS 物理机增加本机 IPC 接入，复用同一个会话和 Unified 队列。现有终端帧、工作区和快照格式保持兼容。
+
+Agent v63 按块扫描生成的终端应答回显。Agent v64 在 amd64 和 arm64 构建中合并检查点编译器的循环终止检查，继续使用原有超时、终端帧和快照格式。Provider 显式兼容 v63。
+
+Agent v65 随 Provider 发布实例目录权限提示，沿用 v64 的终端帧和快照格式。
+
+Agent v66 支持在同一工作区内将现有窗格移入已有会话。移动保留 PTY 与历史，在目标当前窗格的右侧分屏并聚焦。源会话移空时移除。
+
+Agent v59 细化 Linux 前台 Node 工具名称，沿用 v58 的帧、工作区字段和快照能力。
+
 Agent v58 启用随包 Ghostty 官方 Kitty Graphics 和 Wuffs PNG 解码。原生与 Web 共用官方图片存储、布局、占位解析和动画；平台仅复制像素并按 RenderState 分层绘制。维护补丁与 ABI 位于 `ghostty-web/patches/ghostty-wasm-graphics.patch`、`ghostty-web/wasm/webshell_images.zig` 和 `webshell_abi.zig`。仅接受 direct 传输，拒绝读取客户端本地文件和共享内存。新建本地/容器 PTY 使用 `TERM_PROGRAM=LightOS-Ghostty`，不修改已有进程环境。
 
 CSI/Kitty 查询由服务端相同核心按输出顺序应答，不依赖已连接的客户端，也不重复接受客户端应答；OSC 7501 和颜色查询保留原入口。图片会话仍按既有合同使用原始历史回放，不新增图形资源 checkpoint 恢复承诺。非图形会话继续使用 `ghostty-snapshot-v1`（GHOSTSNP）。实际 WASM 指纹由分发清单记录，不跨不兼容构建恢复。
 
 Provider 显式保留 v57–v9 的 attach 和 v57–v27 的工作区恢复；v56/v57 的 GHOSTSNP 协商能力不变。旧核心不自动替换，用户进程不自动重启。终端图片的跨客户端验收合同见 `spec/terminal/inline-images/`；构建检查不代替真实 Codex 会话验收。
+
+Agent v60 将尺寸控制绑定到单个 pane 的已连接客户端。显式接管使用点击时观察到的 `owner_epoch`（首次为 `0`）和新的 `resize_epoch`。后续调整使用首次授权的代次，切换持有者或断开连接会使旧授权失效。普通输入和协议应答只传递字节。
+
+Agent v67 accompanies the instance display-name metadata in the provider list. It uses the v66 terminal protocol and supports attaching to v66 agents.
+
+Agent v68 accompanies the provider-side Web keyboard presets. Terminal frames and snapshots retain the v67 format. Moving an existing pane into a session is supported by v66, v67, and v68.
+
+Agent v69 accompanies the provider-side Android WebShell diagnostic downloads. Terminal frames and snapshots retain the v68 format, and v68 agents remain compatible.
+
+Agent v70 returns the workspace snapshot under the same lock as each public action. `create_tab` accepts a custom label, and actions can require an exact workspace generation. The terminal frame and snapshot formats are unchanged.
+
+Agent v71 accompanies provider-side shortcut preset deletion and retains the v70 terminal frame and snapshot formats.

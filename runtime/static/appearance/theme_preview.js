@@ -24,14 +24,20 @@ const previewSource = (theme) => {
   const background = normalizeThemeColor(theme?.background || xterm.background, "#000000");
   const foreground = normalizeThemeColor(theme?.foreground || xterm.foreground, "#FFFFFF");
   const accent = normalizeThemeColor(theme?.accent || xterm.cursor || foreground, foreground);
-  const color11 = normalizeThemeColor(theme?.color_11 || theme?.color11 || xterm.brightGreen || xterm.green || foreground, foreground);
-  const color13 = normalizeThemeColor(theme?.color_13 || theme?.color13 || xterm.brightBlue || xterm.blue || accent, foreground);
+  const userColor = normalizeThemeColor(
+    theme?.previewUserColor || theme?.color_11 || theme?.color11 || xterm.brightGreen || xterm.green,
+    foreground,
+  );
+  const hostColor = normalizeThemeColor(
+    theme?.previewHostColor || theme?.color_13 || theme?.color13 || xterm.brightBlue || xterm.blue || accent,
+    foreground,
+  );
   return {
     name: String(theme?.name || ""),
     background,
     foreground,
-    color11,
-    color13,
+    userColor,
+    hostColor,
     isLightBackground: themeBrightness(background) > 0.5,
   };
 };
@@ -123,9 +129,9 @@ export const drawThemePreviewCard = ({
   context.font = previewFont;
   context.textBaseline = "alphabetic";
   let textX = cardX + themeCardMetrics.contentInset;
-  textX += drawText(context, "lazycat", textX, themeCardMetrics.previewLineY, previewTextColor(previewTheme, previewTheme.color11));
+  textX += drawText(context, "lazycat", textX, themeCardMetrics.previewLineY, previewTextColor(previewTheme, previewTheme.userColor));
   textX += drawText(context, "@", textX, themeCardMetrics.previewLineY, previewTextColor(previewTheme, previewTheme.foreground));
-  textX += drawText(context, "terminal", textX, themeCardMetrics.previewLineY, previewTextColor(previewTheme, previewTheme.color13));
+  textX += drawText(context, "terminal", textX, themeCardMetrics.previewLineY, previewTextColor(previewTheme, previewTheme.hostColor));
   drawText(context, ":~/Theme$ _", textX, themeCardMetrics.previewLineY, previewTextColor(previewTheme, previewTheme.foreground));
   drawText(context, previewTheme.name, cardX + themeCardMetrics.contentInset, themeCardMetrics.nameLineY, previewTextColor(previewTheme, previewTheme.foreground));
 };

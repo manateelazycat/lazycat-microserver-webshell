@@ -57,6 +57,7 @@ export async function run({ device, page, selector, directory, tessdata }) {
     await tapWebControl(device, page, "#attachmentToggle");
     await page.waitFor(() => document.querySelector("#attachmentBackdrop")?.hidden === false, [], 10_000);
     await tapWebControl(device, page, "#attachmentFile");
+    await tapWebControl(device, page, "#attachmentUploadBrowse");
     const pickerDeadline = Date.now() + 15_000;
     let picker;
     while (Date.now() < pickerDeadline) {

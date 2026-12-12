@@ -27,7 +27,6 @@ export function createWorkspaceTabActivationController({
   scrollTabButtonIntoView = () => {},
   scheduleOverviewRender = () => {},
   scheduleVisibleTabResize = () => {},
-  claimVisibleTabSize = () => {},
   syncConnectionDemands = () => {},
   persistActiveTab = () => Promise.resolve(false),
   showToast = () => {},
@@ -63,7 +62,9 @@ export function createWorkspaceTabActivationController({
     focus = true,
     remember = true,
     rememberRecent = true,
-    claimCurrentDevice = true,
+    resizeForSelection = false,
+    resizeForMount = false,
+    openingSelectedTab = false,
   } = {}) => {
     const tab = tabRegistry.get(tabId);
     if (!tab || disposed || isAppDisposed()) {
@@ -117,7 +118,6 @@ export function createWorkspaceTabActivationController({
 
       const activationInstanceGeneration = getInstanceGeneration();
       const shouldPersistActiveTab = !isApplyingWorkspaceState() && !wasActive;
-      const shouldClaimCurrentDevice = claimCurrentDevice && !isApplyingWorkspaceState() && !wasActive;
       const activationIsCurrent = () => isCurrentTab(tab, activationInstanceGeneration);
       scheduler.schedule(tab.id, [
         () => measureTask("tab activation state", () => {
@@ -134,11 +134,11 @@ export function createWorkspaceTabActivationController({
         }),
         () => measureTask("tab activation resize", () => {
           if (activationIsCurrent()) {
-            if (shouldClaimCurrentDevice) {
-              claimVisibleTabSize(tab, { forceFullRender: true });
-            } else {
-              scheduleVisibleTabResize(tab, { immediate: false });
-            }
+            scheduleVisibleTabResize(tab, {
+              immediate: shouldPersistActiveTab,
+              resizeForSelection: resizeForSelection && (openingSelectedTab || (!wasActive && !isApplyingWorkspaceState())),
+              resizeForMount,
+            });
           }
         }),
         () => measureTask("tab activation membership", () => {
@@ -150,7 +150,9 @@ export function createWorkspaceTabActivationController({
             interactionSession: null,
           });
           if (shouldPersistActiveTab) {
-            Promise.resolve(persistActiveTab(tab.id)).catch((error) => showToast(error.message));
+            Promise.resolve(persistActiveTab(tab.id)).catch((error) => {
+              if (activationIsCurrent()) showToast(error.message);
+            });
           }
         }),
       ]);

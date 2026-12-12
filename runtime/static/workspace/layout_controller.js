@@ -150,27 +150,23 @@ const buildVerticalPaneMetric = (currentRect, candidateRect, up, index) => {
 export function createWorkspaceLayoutController({
   getCurrentTab = () => null,
   setActivePane = () => {},
+  updateLayout = async () => {},
 } = {}) {
   let disposed = false;
 
-  const selectPaneInDirection = (direction) => {
-    if (disposed) {
-      return false;
-    }
-    const tab = getCurrentTab?.();
-    const activePane = tab?.panes?.get?.(tab.activePaneId);
-    if (!tab || !activePane) {
-      return false;
-    }
+  const movingTabs = new WeakSet();
+
+  const getNeighboringPane = (tab, paneId, direction) => {
+    if (disposed || !tab?.panes.has(paneId)) return "";
     const rects = paneRectSnapshot(tab);
-    const currentRect = rects.find((rect) => rect.id === activePane.id);
+    const currentRect = rects.find((rect) => rect.id === paneId);
     if (!currentRect) {
       return false;
     }
     let bestRect = null;
     let bestMetric = null;
     rects.forEach((candidateRect, index) => {
-      if (candidateRect.id === activePane.id) {
+      if (candidateRect.id === paneId) {
         return;
       }
       let metric = null;
@@ -188,11 +184,36 @@ export function createWorkspaceLayoutController({
         bestRect = candidateRect;
       }
     });
-    if (!bestRect?.id) {
-      return false;
-    }
-    setActivePane(tab, bestRect.id);
+    return bestRect?.id || "";
+  };
+
+  const selectPaneInDirection = (direction) => {
+    const tab = getCurrentTab();
+    const neighbor = getNeighboringPane(tab, tab?.activePaneId, direction);
+    if (!neighbor) return false;
+    setActivePane(tab, neighbor);
     return true;
+  };
+
+  const movePaneInDirection = async (tab, paneId, direction) => {
+    if (!tab?.layout || movingTabs.has(tab)) return false;
+    const neighbor = getNeighboringPane(tab, paneId, direction);
+    if (!neighbor) return false;
+    const swap = (node) => {
+      if (node.type === "leaf") {
+        if (node.paneId === paneId) return { ...node, paneId: neighbor };
+        if (node.paneId === neighbor) return { ...node, paneId };
+        return node;
+      }
+      return { ...node, children: node.children.map(swap) };
+    };
+    movingTabs.add(tab);
+    try {
+      await updateLayout(tab, paneId, swap(tab.layout));
+      return true;
+    } finally {
+      movingTabs.delete(tab);
+    }
   };
 
   const dispose = () => {
@@ -207,6 +228,8 @@ export function createWorkspaceLayoutController({
     collectPaneIds,
     dispose,
     isDisposed: () => disposed,
+    getNeighboringPane,
+    movePaneInDirection,
     removePaneFromLayout,
     selectPaneInDirection,
     splitLayout,

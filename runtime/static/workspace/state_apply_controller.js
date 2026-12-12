@@ -12,6 +12,8 @@ export function createWorkspaceStateApplyController({
   readRestartTabForName = () => "",
   clearRestartTabForReload = () => {},
   readRequestedTab = () => "",
+  resizeOnInitialNavigation = false,
+  resizeOnMount = false,
   setWorkspaceGenerationFromState = () => false,
   destroyLocalHistory = () => Promise.resolve(false),
   closeTab = () => {},
@@ -42,6 +44,9 @@ export function createWorkspaceStateApplyController({
   let applying = false;
   let disposed = false;
   let revision = 0;
+  let initialNavigation = resizeOnInitialNavigation;
+  let mountResizePending = resizeOnMount;
+  let openingResizeGeneration = null;
   const lifecycle = lifecycleFactory(lifecycleOptions);
 
   const runApplying = (task) => {
@@ -164,7 +169,7 @@ export function createWorkspaceStateApplyController({
           syncTabButtonOrder((state.tabs || []).map((tab) => tabs.get(tab.id)));
           const current = tabs.get(previousActiveTabId) || tabs.get(getActiveTabId()) || tabs.values().next().value || null;
           if (current && (current.id !== previousActiveTabId || changedTabs.has(current.id))) {
-            setActiveTab(current.id, { focus: false, remember: false, rememberRecent: false, claimCurrentDevice: false });
+            setActiveTab(current.id, { focus: false, remember: false, rememberRecent: false });
             lifecycle.scheduleFrame(() => {
               if (isCurrentRequest(targetName, generation) && tabs.get(current.id) === current && getActiveTabId() === current.id) {
                 connectPendingSessionsForTab(current, { allowHidden: true });
@@ -193,10 +198,15 @@ export function createWorkspaceStateApplyController({
           ? tabs.get(restartTab) || tabs.get(stateActiveTab) || tabs.get(requestedTab) || tabs.get(savedTab) || tabs.values().next().value || null
           : tabs.get(restartTab) || tabs.get(requestedTab) || tabs.get(savedTab) || tabs.get(stateActiveTab) || tabs.values().next().value || null;
         if (nextActiveTab) {
+          const resizeForOpening = initialNavigation || openingResizeGeneration === generation;
+          initialNavigation = false;
+          openingResizeGeneration = null;
           setActiveTab(nextActiveTab.id, {
             focus,
             rememberRecent: !stateRecentTabIds,
-            claimCurrentDevice: false,
+            resizeForSelection: resizeForOpening,
+            resizeForMount: mountResizePending && !resizeForOpening,
+            openingSelectedTab: resizeForOpening,
           });
           const appliedRecentTabIds = getRecentTabIds();
           if (stateRecentTabIds && appliedRecentTabIds[0] !== nextActiveTab.id) {
@@ -205,6 +215,7 @@ export function createWorkspaceStateApplyController({
         } else {
           clearActiveTab();
         }
+        mountResizePending = false;
         updateEmptyState();
         scheduleOverviewRender();
         lifecycle.scheduleFrame(() => {
@@ -241,5 +252,10 @@ export function createWorkspaceStateApplyController({
     isDisposed: () => disposed,
     getRevision: () => revision,
     runApplying,
+    setOpeningResize(generation, requested) {
+      initialNavigation = false;
+      mountResizePending = false;
+      openingResizeGeneration = requested ? generation : null;
+    },
   });
 }

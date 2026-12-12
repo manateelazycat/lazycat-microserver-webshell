@@ -37,12 +37,10 @@ export function createAppearanceController({
   onPickerBackdropClose = () => {},
   onThemeChange = () => {},
 } = {}) {
-  const pickerScrollbarMinThumbPx = 100;
   const pickerSwipeEdgeWidth = 24;
   const pickerSwipeAxisThreshold = 12;
   const pickerSwipeCloseDistance = 56;
   const pickerSwipeMaxVerticalTravel = 40;
-  const settingsScrollbarHideDelayMs = 800;
 
   let themes = fallbackThemeCatalog();
   let activeTheme = selectTheme(themes, readStoredThemeID(storage, storageKey));
@@ -54,35 +52,12 @@ export function createAppearanceController({
   let catalogAbortController = null;
   let catalogPromise = null;
   let pickerFocusTimer = 0;
-  let pickerScrollbarFrame = 0;
-  let pickerScrollbarDragging = false;
-  let pickerScrollbarPointerID = null;
-  let pickerScrollbarThumbPointerOffset = 0;
   let pickerEdgeSwipe = null;
-  let settingsScrollbarHideTimer = 0;
 
   const clearTimer = (timer) => {
     if (timer) {
       windowObject?.clearTimeout?.(timer);
     }
-  };
-
-  const cancelFrame = (frame) => {
-    if (!frame) {
-      return;
-    }
-    if (typeof windowObject?.cancelAnimationFrame === "function") {
-      windowObject.cancelAnimationFrame(frame);
-      return;
-    }
-    windowObject?.clearTimeout?.(frame);
-  };
-
-  const requestFrame = (callback) => {
-    if (typeof windowObject?.requestAnimationFrame === "function") {
-      return windowObject.requestAnimationFrame(callback);
-    }
-    return windowObject?.setTimeout?.(callback, 0) || 0;
   };
 
   const themeViewOptions = () => ({ themes, activeTheme, cardWidth });
@@ -91,27 +66,9 @@ export function createAppearanceController({
     cardWidth = Number(view.measureCardWidth?.(themes)) || themeCardMetrics.width;
   };
 
-  const schedulePickerScrollbarSync = () => {
-    if (disposed || pickerScrollbarFrame) {
-      return;
-    }
-    pickerScrollbarFrame = requestFrame(() => {
-      pickerScrollbarFrame = 0;
-      if (disposed) {
-        return;
-      }
-      view.syncPickerScrollbar?.({
-        visible: view.isPickerOpen?.() === true,
-        dragging: pickerScrollbarDragging,
-        minThumbPx: pickerScrollbarMinThumbPx,
-      });
-    });
-  };
-
   const renderPicker = () => {
     measureCardWidth();
     view.renderPicker?.(themeViewOptions());
-    schedulePickerScrollbarSync();
   };
 
   const renderSettingsThemes = () => {
@@ -125,42 +82,11 @@ export function createAppearanceController({
     renderSettingsThemes();
   };
 
-  const stopPickerScrollbarDrag = () => {
-    if (!pickerScrollbarDragging) {
-      return;
-    }
-    pickerScrollbarDragging = false;
-    pickerScrollbarPointerID = null;
-    pickerScrollbarThumbPointerOffset = 0;
-    view.setPickerDragging?.(false);
-    view.setPickerScrollbarHovering?.(false, false);
-  };
-
-  const hideSettingsScrollbar = () => {
-    clearTimer(settingsScrollbarHideTimer);
-    settingsScrollbarHideTimer = 0;
-    view.setSettingsScrolling?.(false);
-  };
-
-  const showSettingsScrollbarDuringScroll = () => {
-    clearTimer(settingsScrollbarHideTimer);
-    view.setSettingsScrolling?.(true);
-    settingsScrollbarHideTimer = windowObject?.setTimeout?.(() => {
-      settingsScrollbarHideTimer = 0;
-      if (!disposed) {
-        view.setSettingsScrolling?.(false);
-      }
-    }, settingsScrollbarHideDelayMs) || 0;
-  };
-
   const closePicker = () => {
     clearTimer(pickerFocusTimer);
     pickerFocusTimer = 0;
     view.closePicker?.();
-    stopPickerScrollbarDrag();
-    view.setPickerScrollbarHovering?.(false, false);
     pickerEdgeSwipe = null;
-    schedulePickerScrollbarSync();
   };
 
   const applyTheme = (themeID) => {
@@ -242,78 +168,10 @@ export function createAppearanceController({
     }
   };
 
-  const setPickerScrollFromThumbTop = (nextThumbTop) => {
-    if (view.scrollPickerFromThumbTop?.(nextThumbTop, pickerScrollbarMinThumbPx)) {
-      schedulePickerScrollbarSync();
-    }
-  };
-
-  const handleScrollbarTrackPointerDown = (event) => {
-    if (view.isPickerThumbTarget?.(event?.target) || event?.button !== 0) {
-      return;
-    }
-    event.preventDefault?.();
-    const trackRect = view.pickerScrollbarTrackRect?.();
-    if (!trackRect) {
-      return;
-    }
-    const { thumbHeight = 0 } = view.getPickerScrollbarMetrics?.(pickerScrollbarMinThumbPx) || {};
-    setPickerScrollFromThumbTop(event.clientY - trackRect.top - thumbHeight / 2);
-    view.setPickerScrollbarHovering?.(true, pickerScrollbarDragging);
-  };
-
-  const handleScrollbarThumbPointerDown = (event) => {
-    if (event?.button !== 0) {
-      return;
-    }
-    const thumbRect = view.pickerScrollbarThumbRect?.();
-    if (!thumbRect) {
-      return;
-    }
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    pickerScrollbarDragging = true;
-    pickerScrollbarPointerID = event.pointerId;
-    pickerScrollbarThumbPointerOffset = event.clientY - thumbRect.top;
-    view.setPickerDragging?.(true);
-    view.setPickerScrollbarHovering?.(true, true);
-  };
-
-  const handleScrollbarPointerMove = (event) => {
-    if (!pickerScrollbarDragging || event?.pointerId !== pickerScrollbarPointerID) {
-      return;
-    }
-    const trackRect = view.pickerScrollbarTrackRect?.();
-    if (!trackRect) {
-      return;
-    }
-    event.preventDefault?.();
-    setPickerScrollFromThumbTop(event.clientY - trackRect.top - pickerScrollbarThumbPointerOffset);
-  };
-
-  const handleScrollbarPointerUp = (event) => {
-    if (!pickerScrollbarDragging || event?.pointerId !== pickerScrollbarPointerID) {
-      return;
-    }
-    stopPickerScrollbarDrag();
-  };
-
   const lifecycleHandlers = {
     onBackdropClick: handleBackdropClick,
     onClosePicker: closePicker,
-    onPickerScroll: schedulePickerScrollbarSync,
-    onScrollbarPointerEnter: () => view.setPickerScrollbarHovering?.(true, pickerScrollbarDragging),
-    onScrollbarPointerLeave: () => {
-      if (!pickerScrollbarDragging) {
-        view.setPickerScrollbarHovering?.(false, false);
-      }
-    },
-    onScrollbarPointerMove: handleScrollbarPointerMove,
-    onScrollbarPointerUp: handleScrollbarPointerUp,
-    onScrollbarThumbPointerDown: handleScrollbarThumbPointerDown,
-    onScrollbarTrackPointerDown: handleScrollbarTrackPointerDown,
     onSelectTheme: (event) => applyTheme(view.themeIDFromEvent?.(event)),
-    onSettingsScroll: showSettingsScrollbarDuringScroll,
     onTouchEnd: resetPickerEdgeSwipe,
     onTouchMove: handleTouchMove,
     onTouchStart: handleTouchStart,
@@ -333,10 +191,6 @@ export function createAppearanceController({
       catalogPromise = null;
       clearTimer(pickerFocusTimer);
       pickerFocusTimer = 0;
-      clearTimer(settingsScrollbarHideTimer);
-      settingsScrollbarHideTimer = 0;
-      cancelFrame(pickerScrollbarFrame);
-      pickerScrollbarFrame = 0;
       lifecycle?.dispose?.();
       lifecycle = null;
       view.dispose?.();
@@ -350,9 +204,8 @@ export function createAppearanceController({
       }
       measureCardWidth();
       view.redrawOptions?.(themeViewOptions());
-      schedulePickerScrollbarSync();
     },
-    hideSettingsScrollbar,
+    hideSettingsScrollbar: () => view.hideSettingsScrollbar?.(),
     isPickerOpen: () => view.isPickerOpen?.() === true,
     async load() {
       if (disposed) {
@@ -397,7 +250,6 @@ export function createAppearanceController({
         if (disposed || view.isPickerOpen?.() !== true) {
           return;
         }
-        schedulePickerScrollbarSync();
         view.focusSelectedThemeOption?.();
       }, 0) || 0;
     },
@@ -421,7 +273,6 @@ export function createAppearanceController({
       }
       started = true;
       lifecycle = lifecycleFactory({
-        windowObject,
         elements: view.elements || {},
         handlers: lifecycleHandlers,
       });

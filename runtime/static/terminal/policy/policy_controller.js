@@ -2,15 +2,11 @@ import {
   grokExecutableNamePattern,
   isClaudeFullscreenContextMenuCandidate,
   isClaudeFullscreenDesktopSelectionCandidate,
-  isClaudeFullscreenTouchCandidate,
   isCodexFullscreenContextMenuCandidate,
   isCodexFullscreenDesktopSelectionCandidate,
-  isCodexFullscreenTouchCandidate,
   isGrokExecutableToken,
   isGrokFullscreenContextMenuCandidate,
   isGrokFullscreenDesktopSelectionCandidate,
-  isGrokFullscreenTouchCandidate,
-  isGrokTerminalSession,
   isOfficialGrokEntrypoint,
   isOpencodeFullscreenContextMenuCandidate,
   isOpencodeFullscreenDesktopSelectionCandidate,
@@ -41,7 +37,6 @@ export const terminalExecutableName = (value) => {
 export {
   grokExecutableNamePattern,
   isGrokExecutableToken,
-  isGrokTerminalSession,
   isOfficialGrokEntrypoint,
 };
 
@@ -61,27 +56,16 @@ export function createTerminalPolicyController({
   hasMouseTracking = () => false,
   isTouchSelectionLayout = () => false,
   shouldSuppressContextMenu = () => false,
-  claudeTouchCandidate = isClaudeFullscreenTouchCandidate,
   claudeContextMenuCandidate = isClaudeFullscreenContextMenuCandidate,
   claudeDesktopSelectionCandidate = isClaudeFullscreenDesktopSelectionCandidate,
-  codexTouchCandidate = isCodexFullscreenTouchCandidate,
   codexContextMenuCandidate = isCodexFullscreenContextMenuCandidate,
   codexDesktopSelectionCandidate = isCodexFullscreenDesktopSelectionCandidate,
-  grokTouchCandidate = isGrokFullscreenTouchCandidate,
   grokContextMenuCandidate = isGrokFullscreenContextMenuCandidate,
   grokDesktopSelectionCandidate = isGrokFullscreenDesktopSelectionCandidate,
   opencodeContextMenuCandidate = isOpencodeFullscreenContextMenuCandidate,
   opencodeDesktopSelectionCandidate = isOpencodeFullscreenDesktopSelectionCandidate,
 } = {}) {
   let disposed = false;
-
-  const isClaudeFullscreenTouchSession = (session) => claudeTouchCandidate(session, {
-    mouseTracking: hasMouseTracking(session) === true,
-  });
-
-  const isCodexFullscreenTouchSession = (session) => codexTouchCandidate(session, {
-    mouseTracking: hasMouseTracking(session) === true,
-  });
 
   const isCodexFullscreenContextMenuEvent = (session, event) => codexContextMenuCandidate(session, {
     mouseTracking: hasMouseTracking(session) === true,
@@ -106,10 +90,6 @@ export function createTerminalPolicyController({
     button: event?.button,
     touchSelectionLayout: isTouchSelectionLayout(),
     applicationModifier: Boolean(event?.ctrlKey || event?.altKey || event?.metaKey),
-  });
-
-  const isGrokFullscreenTouchSession = (session) => grokTouchCandidate(session, {
-    mouseTracking: hasMouseTracking(session) === true,
   });
 
   const isGrokFullscreenContextMenuEvent = (session, event) => grokContextMenuCandidate(session, {
@@ -178,15 +158,11 @@ export function createTerminalPolicyController({
     dispose,
     isClaudeFullscreenContextMenuEvent,
     isClaudeFullscreenDesktopSelectionEvent,
-    isClaudeFullscreenTouchSession,
     isCodexFullscreenContextMenuEvent,
     isCodexFullscreenDesktopSelectionEvent,
-    isCodexFullscreenTouchSession,
     isDisposed: () => disposed,
     isGrokFullscreenContextMenuEvent,
     isGrokFullscreenDesktopSelectionEvent,
-    isGrokFullscreenTouchSession,
-    isGrokTerminalSession,
     isOpencodeFullscreenContextMenuEvent,
     isOpencodeFullscreenDesktopSelectionEvent,
     scrollTerminalToBottomForUserInput,

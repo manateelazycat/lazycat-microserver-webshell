@@ -43,6 +43,12 @@ export function createAppShortcutController({
   splitPane = noop,
   closePane = noop,
   selectPaneInDirection = noop,
+  swapRecentTabs = noop,
+  movePaneInDirection = noop,
+  movePaneToNewTab = noop,
+  choosePaneDestination = noop,
+  isTerminalMenuOpen = () => false,
+  isDialogOpen = () => false,
   resolveDesktopShortcutAction = () => "",
   handleTerminalFontSizeShortcut = () => false,
   isAppearancePickerOpen = () => false,
@@ -146,10 +152,25 @@ export function createAppShortcutController({
         if (tab) await renameTab(tab.id);
         return true;
       case "next_tab":
-        setActiveTabByOffset(1);
+        await setActiveTabByOffset(1);
         return true;
       case "previous_tab":
-        setActiveTabByOffset(-1);
+        await setActiveTabByOffset(-1);
+        return true;
+      case "swap_tab":
+        swapRecentTabs();
+        return true;
+      case "move_pane_up":
+      case "move_pane_down":
+      case "move_pane_left":
+      case "move_pane_right":
+        if (tab?.activePaneId) await movePaneInDirection(tab, tab.activePaneId, normalizedAction.slice("move_pane_".length));
+        return true;
+      case "move_pane_to_tab":
+        if (tab?.activePaneId) movePaneToNewTab(tab.id, tab.activePaneId);
+        return true;
+      case "move_pane_to_existing_tab":
+        if (tab?.activePaneId) choosePaneDestination(tab, tab.activePaneId);
         return true;
       case "last_tab":
         setActiveTabByIndex(getOrderedTabs().length - 1);
@@ -228,7 +249,7 @@ export function createAppShortcutController({
       return false;
     }
     const session = getActiveSession();
-    if (isTerminalCompositionKeyEvent(event)
+    if (event.getModifierState?.("AltGraph") || isTerminalCompositionKeyEvent(event)
       || (session?.composingIME && event.target === session.term?.textarea)) {
       return false;
     }
@@ -243,6 +264,8 @@ export function createAppShortcutController({
       || invoke(isInstanceSwitcherOpen)
       || invoke(isAttachmentsOpen)
       || invoke(isTerminalOverviewOpen)
+      || invoke(isTerminalMenuOpen)
+      || invoke(isDialogOpen)
     ) {
       return false;
     }
@@ -254,6 +277,14 @@ export function createAppShortcutController({
     }
     // Ctrl+Shift+V is often the browser's plain-text-only paste command.
     // Read images explicitly instead of letting that command discard them.
+    if (configuredAction && (configuredAction !== "paste_terminal" || !nativePaste)) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      event.stopImmediatePropagation?.();
+      closeContextMenu();
+      runAction(configuredAction).catch((error) => showToast(error?.message || "快捷键执行失败。"));
+      return true;
+    }
     if (shiftInsertPaste || (nativePaste && event.ctrlKey && event.shiftKey)) {
       event.preventDefault?.();
       event.stopPropagation?.();
@@ -287,23 +318,7 @@ export function createAppShortcutController({
         return true;
       }
     }
-    if (!configuredAction) {
-      return false;
-    }
-    if (configuredAction === "paste_terminal") {
-      event.preventDefault?.();
-      event.stopPropagation?.();
-      event.stopImmediatePropagation?.();
-      closeContextMenu();
-      runAction(configuredAction).catch((error) => showToast(error?.message || "粘贴失败。"));
-      return true;
-    }
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    event.stopImmediatePropagation?.();
-    closeContextMenu();
-    runAction(configuredAction).catch((error) => showToast(error?.message || "快捷键执行失败。"));
-    return true;
+    return false;
   };
 
   return Object.freeze({

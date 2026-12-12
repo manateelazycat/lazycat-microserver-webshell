@@ -1,5 +1,5 @@
 import { installFullscreenTuiContextMenuAdapter } from "../common/index.js";
-import { isClaudeFullscreenTouchCandidate } from "./claude_fullscreen_touch.js";
+import { isClaudeTerminalIdentity } from "./identity.js";
 
 export const isClaudeFullscreenContextMenuCandidate = (
   session,
@@ -9,7 +9,7 @@ export const isClaudeFullscreenContextMenuCandidate = (
     contextMenuSuppressed = false,
   } = {},
 ) => (
-  isClaudeFullscreenTouchCandidate(session, { mouseTracking })
+  isClaudeTerminalIdentity(session) && mouseTracking === true
   && Number(button) === 2
   && contextMenuSuppressed !== true
 );

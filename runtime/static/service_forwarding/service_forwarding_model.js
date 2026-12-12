@@ -3,6 +3,7 @@ export const normalizePublishedEntry = (item) => ({
   token: String(item?.token || "").trim(),
   instance_name: String(item?.instance_name || "").trim(),
   upstream: String(item?.upstream || "").trim(),
+  forward_host: item?.forward_host === true,
   package_id: String(item?.package_id || "").trim(),
   app_domain: String(item?.app_domain || "").trim(),
   app_url: String(item?.app_url || "").trim(),
@@ -110,9 +111,10 @@ export const buildServiceForwardUpstreamURL = ({ protocol, host, port, path } = 
   if (suffix.includes("#")) {
     throw new Error("路径或查询参数不能包含 #。");
   }
-  if (suffix && !suffix.startsWith("/") && !suffix.startsWith("?")) {
-    suffix = `/${suffix}`;
-  } else if (suffix.startsWith("?")) {
+  if (/^[^/?&=\s]+=/.test(suffix)) {
+    suffix = `?${suffix}`;
+  }
+  if (suffix && !suffix.startsWith("/")) {
     suffix = `/${suffix}`;
   }
   const upstream = `${scheme}://${hostPart}:${upstreamPort}${suffix}`;
@@ -151,6 +153,7 @@ export const buildServiceForwardPayload = ({ editingID = "", form = {} } = {}) =
     title,
     subdomain,
     iconFile,
+    forward_host: form.forwardHost === true,
     skip_auth: form.skipAuth === true,
   };
 };

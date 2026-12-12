@@ -5,7 +5,7 @@ export const attachmentRecentlyModifiedWindowSeconds = 5 * 60;
 
 export const attachmentBrowserDefaultSort = Object.freeze({ key: "name", direction: "asc" });
 
-// The browser remembers the last directory and sort choice in localStorage.
+// The browser remembers sort preferences in localStorage.
 // Keep the storage key scoped to both the target and the project root so that
 // two LightOS instances which happen to use the same absolute path cannot
 // overwrite one another's browser state.
@@ -14,19 +14,6 @@ export const attachmentBrowserStorageKey = (scope, storagePrefix = "webshell") =
   const root = normalizeAttachmentBrowserPath(scope?.root || scope?.projectRoot || "/");
   const identity = `${targetName}\u0000${root}`;
   return `${String(storagePrefix || "webshell").trim() || "webshell"}.attachmentBrowser.${encodeURIComponent(identity)}`;
-};
-
-export const normalizeAttachmentBrowserMemory = (value) => {
-  if (!value || typeof value !== "object") {
-    return null;
-  }
-  const rawPath = String(value.path || value.currentPath || "").trim();
-  if (!rawPath || !rawPath.startsWith("/")) {
-    return null;
-  }
-  const path = normalizeAttachmentBrowserPath(rawPath);
-  const sort = normalizeAttachmentBrowserSort(value.sort || value);
-  return { path, sort };
 };
 
 export const attachmentBrowserMemoryRoot = ({

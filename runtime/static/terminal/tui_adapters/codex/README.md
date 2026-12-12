@@ -2,7 +2,7 @@
 
 ## 职责与入口
 
-通过 `index.js` 暴露 Codex 精确进程识别、主题适配与 fullscreen 交互 adapter。主题适配根据注入的前台进程信息、主题目录和当前背景，提供背景 RGB 的精确映射；实际绘制和刷新由 rendering owner 完成。fullscreen 适配只在 Codex 身份且终端启用鼠标追踪时接管触控、右键和桌面拖选；手势机械逻辑复用 `../common/`，协议发送和 WebShell 选区经调用方注入。
+通过 `index.js` 暴露 Codex 精确进程识别、主题适配与 fullscreen 交互 adapter。主题适配根据注入的前台进程信息、主题目录和当前背景，提供背景 RGB 的精确映射；实际绘制和刷新由 rendering owner 完成。fullscreen 桌面适配在识别到 Codex 且终端启用鼠标追踪时接管右键和拖选；桌面事件处理和移动端通用触控均复用 `../common/`。
 
 ## 规则与边界
 
