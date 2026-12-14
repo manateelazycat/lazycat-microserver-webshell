@@ -43,10 +43,9 @@ export function createDesktopWorkspaceReorderController({
   };
   const restoreOrder = (state) => {
     const all = new Map([...items(state), state.element].map((element) => [id(element, state.kind), element]));
-    const tail = state.kind === "session" ? state.container.querySelector(":scope > .desktop-workspace-message") : null;
     for (const key of state.originalOrder) {
       const element = all.get(key);
-      if (element) state.container.insertBefore(element, tail);
+      if (element) state.container.append(element);
     }
   };
   const finish = ({ cancel = false, event } = {}) => {
@@ -92,8 +91,7 @@ export function createDesktopWorkspaceReorderController({
       const height = state.kind === "instance" ? Math.min(40, rect.height) : rect.height;
       return state.lastY < rect.top + height / 2;
     }) || null;
-    const tail = state.kind === "session" ? state.container.querySelector(":scope > .desktop-workspace-message") : null;
-    const reference = before || tail;
+    const reference = before;
     if (state.placeholder.nextElementSibling === reference || (!reference && state.placeholder === state.container.lastElementChild)) return;
     const rects = new Map(candidates.map((element) => [element, element.getBoundingClientRect()]));
     for (const animation of animations.values()) animation.cancel();

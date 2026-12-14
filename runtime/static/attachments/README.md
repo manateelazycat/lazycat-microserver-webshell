@@ -12,6 +12,8 @@
 
 通过 LightOS 内置入口下载时，Android 可用的 HTTP 下载链接附带建议文件名。LightOS 将该链接交给同一个 Provider 下载接口处理。
 
+网页下载通过原有附件链接发起，由浏览器或宿主保存文件。附件模块按传输 ID 读取 Provider 的流式发送进度，关闭文件面板或切换会话后提示仍可见。传输完成的卡片停留两秒后关闭。iOS 内嵌网页在准备系统分享文件时从响应体读取实际接收进度。可得总长度时显示百分比，打包目录等未知长度的响应显示已传输字节数。
+
 ## 公开入口
 
 外部只能从 `index.js` 导入。`createAttachmentsAPI()` 和 `validateAttachmentFiles()` 提供无界面的上传传输与文件校验能力，可由全局运行时注入独立预输入模块；草稿、上传事务和发送由该模块拥有。`createAttachmentsController()` 管理原文件管理入口。控制器公开 `start()`、`dispose()`、`openDialog()`、`closeDialog()`、`openBrowser()`、`closeBrowser()`、`closeAll()`、`importFromClipboard()`、`uploadPastedFiles()`、`selectFiles()`、`isFileInputTarget()`、`handleEscape()`、`handleTargetChange()`、`handleTabRemoved()`、`refreshUploadPanels()`、`isAnyOpen()` 和只读 `snapshot()`。
@@ -49,6 +51,7 @@ View 只维护实际 DOM 节点及上传面板节点映射；API 只执行白名
 - `index.js`：模块唯一公开入口。
 - `attachments_controller.js`：状态 owner、浏览/上传事务和跨层编排。
 - `attachments_api.js`：Provider 附件白名单 URL、列表 fetch 和上传 XHR。
+- `attachments_downloads.js`：浏览器下载交接、状态轮询和通知生命周期。
 - `attachments_clipboard.js`：剪贴板文件读取、文本降级和延迟 ClipboardItem reservation。
 - `attachments_model.js`：路径、entry、排序、大小、下载文件名和上传限制的纯逻辑。
 - `attachments_view.js`：弹层、文件列表、面包屑、排序控件、下载触发和上传面板 DOM 适配。

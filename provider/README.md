@@ -68,3 +68,5 @@ Provider 为 v66 工作区声明 `move_pane_to_existing_tab`。v65 继续支持�
 `GET /api/settings` 随设置快照返回 `desktop_shortcut_presets`。`PUT /api/settings` 通过 `desktop_shortcut_preset` 更新一个预设，字段为 `id`、`name` 和 `shortcuts`。`{"id":"custom-…","delete":true}` 删除指定自定义预设，重复请求仍成功。`require_existing: true` 将编辑限于已有预设，避免较旧的页面恢复已删除的预设。内置 MacOS/Linux 的 `shortcuts: null` 恢复初始配置，`[]` 保存空配置。默认预设沿用 `desktop_shortcuts`。
 
 v71 随快捷键预设删除发布，v70 继续支持 attach、工作区恢复和快照。
+
+v72 在现有 `/api/attachments/download` 上支持网页下载进度。浏览器按随机 ID 查询当前账号和实例的传输状态，Provider 统计普通文件和 ZIP 流写入的实际字节。v71 继续支持 attach、工作区恢复和快照。

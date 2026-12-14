@@ -108,3 +108,5 @@ Agent v69 accompanies the provider-side Android WebShell diagnostic downloads. T
 Agent v70 returns the workspace snapshot under the same lock as each public action. `create_tab` accepts a custom label, and actions can require an exact workspace generation. The terminal frame and snapshot formats are unchanged.
 
 Agent v71 accompanies provider-side shortcut preset deletion and retains the v70 terminal frame and snapshot formats.
+
+Agent v72 accompanies provider-side WebShell download progress and retains the v71 terminal frame and snapshot formats.

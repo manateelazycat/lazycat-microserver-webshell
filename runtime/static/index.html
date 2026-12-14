@@ -95,6 +95,7 @@
         </div>
       </header>
       <main class="terminal-area" id="terminalArea">
+        <div class="attachment-transfer-stack" id="attachmentTransferStack"></div>
         <button class="agent-protocol-update-notice" id="agentProtocolUpdateNotice" type="button" aria-haspopup="dialog" hidden>{{ $t('检测到终端服务协议待更新，点击查看详情') }}</button>
         <div class="search-panel" id="searchPanel" hidden>
           <input class="search-input" id="searchInput" type="search" autocomplete="off" spellcheck="false" aria-label="{{ $t('搜索终端') }}" />
@@ -919,6 +920,7 @@
           </div>
         </div>
         <div class="attachment-browser-feedback" id="attachmentBrowserFeedback" hidden></div>
+        <div class="attachment-upload-progress attachment-download-progress attachment-browser-progress" id="attachmentBrowserProgress" role="progressbar" aria-label="{{ $t('下载进度') }}" hidden><span></span></div>
         <div class="attachment-browser-list" id="attachmentBrowserList" role="list" aria-label="{{ $t('文件列表') }}"></div>
         <div class="attachment-browser-actions">
           <button class="attachment-browser-cancel" id="attachmentBrowserCancel" type="button">{{ $t('取消') }}</button>

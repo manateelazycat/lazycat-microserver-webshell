@@ -4,6 +4,7 @@ import {
   attachmentBrowserSortNames,
   attachmentUploadStatusText,
   attachmentUploadTitle,
+  formatAttachmentBytes,
   formatAttachmentFileSize,
   formatAttachmentModified,
   formatAttachmentModifiedExact,
@@ -41,12 +42,15 @@ export function createAttachmentsView({
     browserSortbar: byID("attachmentBrowserSortbar"),
     browserSortButtons: Array.from(documentObject?.querySelectorAll?.("[data-attachment-sort-key]") || []),
     browserFeedback: byID("attachmentBrowserFeedback"),
+    browserProgress: byID("attachmentBrowserProgress"),
     browserList: byID("attachmentBrowserList"),
     browserCancel: byID("attachmentBrowserCancel"),
     browserDownload: byID("attachmentBrowserDownload"),
+    transferStack: byID("attachmentTransferStack"),
     fileInput: byID("attachmentFileInput"),
   };
   const uploadPanels = new Map();
+  const downloadPanels = new Map();
   let breadcrumbFrame = 0;
 
   const cancelBreadcrumbFrame = () => {
@@ -214,6 +218,28 @@ export function createAttachmentsView({
     return panel;
   };
 
+  const renderDownloadProgress = (progress, download) => {
+    if (!progress) return;
+    progress.hidden = !download;
+    if (!download) return;
+    const complete = download.status === "complete";
+    const ratio = complete ? 1 : download.total > 0 ? Math.min(1, download.received / download.total) : 0;
+    const indeterminate = !complete && !(download.total > 0);
+    progress.classList.toggle("is-indeterminate", indeterminate);
+    progress.firstElementChild.style.width = indeterminate ? "" : `${ratio * 100}%`;
+    if (indeterminate) progress.removeAttribute("aria-valuenow");
+    else progress.setAttribute("aria-valuenow", String(Math.floor(ratio * 100)));
+    progress.setAttribute("aria-valuetext", downloadProgressText(download));
+  };
+
+  const downloadProgressText = ({ received, total, status }) => {
+    if (total > 0) {
+      const percent = status === "complete" ? 100 : Math.min(99, Math.floor(received / total * 100));
+      return `${formatAttachmentBytes(received)} / ${formatAttachmentBytes(total)} · ${percent}%`;
+    }
+    return received > 0 ? `${translate("已接收")} ${formatAttachmentBytes(received)}` : "";
+  };
+
   const positionDialog = () => {
     const { dialogBackdrop, dialogPanel, toggle } = elements;
     if (!dialogBackdrop || !dialogPanel) return;
@@ -352,6 +378,55 @@ export function createAttachmentsView({
       panel?.remove?.();
       uploadPanels.delete(id);
     },
+    renderDownload(download, onClose) {
+      if (!elements.transferStack) return;
+      let panel = downloadPanels.get(download.id);
+      if (!panel) {
+        panel = documentObject.createElement("section");
+        panel.className = "attachment-upload-panel attachment-download-card";
+        panel.innerHTML = `
+          <div class="attachment-upload-head">
+            <div class="attachment-upload-title"></div>
+            <button class="attachment-upload-close" type="button">&times;</button>
+          </div>
+          <div class="attachment-upload-detail">
+            <span class="attachment-download-status" role="status"></span>
+            <span class="attachment-download-bytes"></span>
+          </div>
+          <div class="attachment-upload-progress attachment-download-progress" role="progressbar"><span></span></div>
+        `;
+        panel.querySelector(".attachment-upload-title").textContent = download.filename;
+        const close = panel.querySelector(".attachment-upload-close");
+        close.setAttribute("aria-label", translate("关闭下载提示"));
+        close.addEventListener("click", () => onClose(download.id));
+        panel.querySelector(".attachment-download-progress").setAttribute("aria-label", translate("下载进度"));
+        elements.transferStack.appendChild(panel);
+        downloadPanels.set(download.id, panel);
+      }
+      const labels = {
+        complete: "传输完成",
+        failed: "下载传输中断",
+        unknown: "暂无进度，请查看浏览器下载列表",
+        running: download.received > 0 ? "正在下载…" : "正在准备下载…",
+      };
+      panel.dataset.status = download.status === "complete" ? "success" : download.status === "failed" ? "error" : download.status;
+      const status = panel.querySelector(".attachment-download-status");
+      const label = translate(labels[download.status]);
+      if (status.textContent !== label) status.textContent = label;
+      const showProgress = download.status === "running" || download.status === "complete";
+      panel.querySelector(".attachment-download-bytes").textContent = showProgress ? downloadProgressText(download) : "";
+      renderDownloadProgress(panel.querySelector(".attachment-download-progress"), showProgress ? download : null);
+    },
+    removeDownload(id) {
+      downloadPanels.get(id)?.remove();
+      downloadPanels.delete(id);
+    },
+    setBrowserDownloadProgress(download) {
+      renderDownloadProgress(elements.browserProgress, download);
+      if (download?.received > 0 && elements.browserFeedback) {
+        elements.browserFeedback.textContent = downloadProgressText(download);
+      }
+    },
     renderBrowser({ busy = false, downloadState, currentPath = "/", entries = null, selectedPaths = new Set(),
       showEmpty = true, sort = {}, scrollToTop = false } = {}) {
       if (elements.browserPath) {
@@ -378,17 +453,20 @@ export function createAttachmentsView({
       }
       elements.browserCancel?.toggleAttribute?.("disabled", busy);
     },
-    renderUpload(upload, { host = null, searchOpen = false, handlers = {} } = {}) {
-      if (!upload || !host || !documentObject) {
+    setTransferSearchOpen(searchOpen) {
+      elements.transferStack?.classList.toggle("search-open", searchOpen);
+    },
+    renderUpload(upload, { visible = false, handlers = {} } = {}) {
+      if (!upload || !elements.transferStack) {
         return null;
       }
       let panel = uploadPanels.get(upload.id);
       if (!panel?.isConnected) {
         panel = createUploadPanel(upload, handlers);
-        host.appendChild?.(panel);
+        elements.transferStack.appendChild(panel);
       }
       panel.dataset.status = upload.status;
-      panel.classList?.toggle?.("search-open", searchOpen === true);
+      panel.hidden = !visible;
       const title = panel.querySelector?.(".attachment-upload-title");
       const copyButton = panel.querySelector?.(".attachment-upload-copy");
       const detail = panel.querySelector?.(".attachment-upload-detail");

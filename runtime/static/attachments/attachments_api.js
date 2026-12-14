@@ -40,15 +40,27 @@ export function createAttachmentsAPI({
   };
 
   return {
-    downloadURL({ targetName, paths, filename }) {
+    downloadURL({ targetName, paths, filename, downloadID, androidHost }) {
       const url = buildURL("./api/attachments/download", { targetName, paths });
+      if (downloadID) {
+        url.searchParams.set("download_id", downloadID);
+      }
+      if (androidHost) {
+        url.searchParams.set("download_host", "android");
+      }
       if (filename && /^\/webshell\/(?:instance\/[^/]+\/)?api\/attachments\/download$/.test(url.pathname)) {
         const safeName = filename.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, "-").replace(/^[. ]+|[. ]+$/g, "");
         url.pathname += "/" + encodeURIComponent(safeName || "download");
       }
       return url;
     },
-    async downloadBlob(url, signal) {
+    async downloadProgress({ targetName, id, signal }) {
+      const url = buildURL("./api/attachments/download", { targetName });
+      url.searchParams.set("progress", id);
+      const response = await fetchImpl(url, { signal, cache: "no-store" });
+      return response.ok ? response.json() : null;
+    },
+    async downloadBlob(url, signal, onProgress) {
       const response = await fetchImpl(url, { signal });
       if (!response.ok) {
         throw new Error(await readResponseText(response, `下载失败 (${response.status})`));
@@ -56,7 +68,20 @@ export function createAttachmentsAPI({
       if (!/^attachment(?:;|$)/i.test(response.headers.get("Content-Disposition") || "")) {
         throw new Error("没有收到下载文件，请检查连接后重试。");
       }
-      return response.blob();
+      if (!onProgress || !response.body || typeof TransformStream !== "function") {
+        return response.blob();
+      }
+      const total = Number(response.headers.get("Content-Length")) || 0;
+      let received = 0;
+      const stream = response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          received += chunk.byteLength;
+          onProgress({ received, total });
+          controller.enqueue(chunk);
+        },
+      }));
+      const type = response.headers.get("Content-Type") || "application/octet-stream";
+      return new Response(stream, { headers: { "Content-Type": type } }).blob();
     },
     async list({ targetName, path = "" }) {
       if (typeof fetchImpl !== "function") {

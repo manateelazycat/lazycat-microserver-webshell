@@ -1,5 +1,6 @@
 import { createAttachmentsAPI } from "./attachments_api.js";
 import { createAttachmentsClipboard } from "./attachments_clipboard.js";
+import { createAttachmentDownloads } from "./attachments_downloads.js";
 import { createAttachmentsLifecycle } from "./attachments_lifecycle.js";
 import {
   attachmentBrowserMemoryRoot,
@@ -97,6 +98,7 @@ export function createAttachmentsController({
     && /AppleWebKit/i.test(userAgent) && !/Safari\/|CriOS|FxiOS|EdgiOS/i.test(userAgent)
   );
   const uploadIsCurrent = (upload) => !disposed && uploads.get(upload?.id) === upload;
+  const downloads = createAttachmentDownloads({ api, view, windowObject });
 
   const readBrowserMemory = (scope) => {
     if (!scope || !storage?.getItem) {
@@ -225,6 +227,7 @@ export function createAttachmentsController({
   const cancelBrowserDownload = () => {
     browserDownload?.controller.abort();
     browserDownload = null;
+    view.setBrowserDownloadProgress?.(null);
   };
 
   const closeBrowser = ({ focus = true } = {}) => {
@@ -380,9 +383,17 @@ export function createAttachmentsController({
     const download = { controller: new AbortController(), state: "preparing", file: null };
     browserDownload = download;
     setBrowserFeedback("正在准备下载…");
+    view.setBrowserDownloadProgress?.({ received: 0, total: 0 });
     renderBrowser();
     try {
-      const blob = await api.downloadBlob(url, download.controller.signal);
+      let lastUpdate = 0;
+      const blob = await api.downloadBlob(url, download.controller.signal, (progress) => {
+        const time = now();
+        if (browserDownload === download && (lastUpdate === 0 || time - lastUpdate >= 150)) {
+          lastUpdate = time;
+          view.setBrowserDownloadProgress?.(progress);
+        }
+      });
       if (browserDownload !== download) return;
       const file = new FileCtor([blob], filename, { type: blob.type || "application/octet-stream" });
       if (!navigatorObject.canShare({ files: [file] })) {
@@ -390,6 +401,7 @@ export function createAttachmentsController({
       }
       download.file = file;
       download.state = "ready";
+      view.setBrowserDownloadProgress?.(null);
       setBrowserFeedback("文件已就绪。点「保存文件」，然后选择「存储到文件」。");
     } catch (error) {
       if (browserDownload !== download) return;
@@ -431,12 +443,18 @@ export function createAttachmentsController({
       return false;
     }
     const filename = attachmentDownloadFilename(selected, browserEntriesByPath);
-    const url = api.downloadURL({ targetName: context.targetName, paths: selected, filename: isAndroid ? filename : undefined });
     if (isEmbeddedIOS) {
+      const url = api.downloadURL({ targetName: context.targetName, paths: selected });
       void prepareBrowserDownload(url, filename);
       return true;
     }
-    view.triggerDownload?.(url, filename);
+    downloads.start({
+      targetName: context.targetName,
+      paths: selected,
+      filename,
+      saveFilename: isAndroid ? filename : undefined,
+      androidHost: isAndroid && Boolean(windowObject?.android_window),
+    });
     closeBrowser({ focus: true });
     return true;
   };
@@ -524,8 +542,7 @@ export function createAttachmentsController({
     }
     const context = currentContext();
     view.renderUpload?.(upload, {
-      host: getTabHost(upload.tabId),
-      searchOpen: context.searchOpen && context.activeTabId === upload.tabId,
+      visible: context.activeTabId === upload.tabId,
       handlers: {
         onClose: (id) => removeUpload(id),
         onCopy: (id) => copyUploadPaths(id),
@@ -869,6 +886,7 @@ export function createAttachmentsController({
   };
 
   const refreshUploadPanels = () => {
+    view.setTransferSearchOpen?.(currentContext().searchOpen);
     for (const upload of uploads.values()) {
       renderUpload(upload);
     }
@@ -988,6 +1006,7 @@ export function createAttachmentsController({
       clearFocusTimer();
       cancelFileSelection();
       cancelBrowserDownload();
+      downloads.dispose();
       lifecycle.dispose?.();
       for (const id of [...uploads.keys()]) {
         removeUpload(id);

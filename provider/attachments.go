@@ -328,10 +328,26 @@ func (s *pluginServer) handleAttachmentDownload(w http.ResponseWriter, r *http.R
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	if id := r.URL.Query().Get("progress"); id != "" {
+		s.serveAttachmentDownloadProgress(w, r, id)
+		return
+	}
 	scope, username, ok := s.resolveAttachmentRequestScope(w, r)
 	if !ok {
 		return
 	}
+	var progress *attachmentDownloadProgress
+	downloadID := r.URL.Query().Get("download_id")
+	if downloadID != "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	// Android's embedded WebView hands an attachment off to a separate HTTP
+	// downloader. Track that request, rather than the browser's initial probe.
+	if r.URL.Query().Get("download_host") != "android" || r.Header.Get("Sec-Fetch-Mode") == "" {
+		progress = s.attachmentDownloads.start(scope, downloadID)
+	}
+	success := false
+	defer func() { progress.finish(success && r.Context().Err() == nil) }()
 	paths := normalizeAttachmentDownloadPaths(r.URL.Query()["path"])
 	if len(paths) == 0 {
 		http.Error(w, "path is required", http.StatusBadRequest)
@@ -356,10 +372,10 @@ func (s *pluginServer) handleAttachmentDownload(w http.ResponseWriter, r *http.R
 		return
 	}
 	if len(entries) == 1 && entries[0].Type != "dir" {
-		s.serveSingleAttachmentDownload(w, r, backend, scope, username, entries[0])
+		success = s.serveSingleAttachmentDownload(w, r, backend, scope, username, entries[0], progress)
 		return
 	}
-	s.serveAttachmentZipDownload(w, r, backend, scope, username, entries)
+	success = s.serveAttachmentZipDownload(w, r, backend, scope, username, entries, progress)
 }
 
 func (s *pluginServer) resolveAttachmentRequestScope(w http.ResponseWriter, r *http.Request) (AgentScope, string, bool) {
@@ -406,11 +422,11 @@ func (s *pluginServer) attachmentFileBackendForRequest(r *http.Request, scope Ag
 	return s.attachmentFileBackend()
 }
 
-func (s *pluginServer) serveSingleAttachmentDownload(w http.ResponseWriter, r *http.Request, backend attachmentFileBackend, scope AgentScope, username string, entry attachmentFileEntry) {
+func (s *pluginServer) serveSingleAttachmentDownload(w http.ResponseWriter, r *http.Request, backend attachmentFileBackend, scope AgentScope, username string, entry attachmentFileEntry, progress *attachmentDownloadProgress) bool {
 	reader, err := backend.OpenAttachmentFile(r.Context(), scope, username, entry.Path)
 	if err != nil {
 		writeAttachmentFileError(w, err)
-		return
+		return false
 	}
 	defer reader.Close()
 	filename := sanitizeAttachmentFilename(entry.Name)
@@ -419,20 +435,19 @@ func (s *pluginServer) serveSingleAttachmentDownload(w http.ResponseWriter, r *h
 	if entry.Size >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(entry.Size, 10))
 	}
-	if _, err := io.Copy(w, reader); err != nil {
-		return
-	}
+	written, err := io.Copy(progress.writer(w, max(0, entry.Size)), reader)
+	return err == nil && (entry.Size < 0 || written == entry.Size)
 }
 
-func (s *pluginServer) serveAttachmentZipDownload(w http.ResponseWriter, r *http.Request, backend attachmentFileBackend, scope AgentScope, username string, entries []attachmentFileEntry) {
+func (s *pluginServer) serveAttachmentZipDownload(w http.ResponseWriter, r *http.Request, backend attachmentFileBackend, scope AgentScope, username string, entries []attachmentFileEntry, progress *attachmentDownloadProgress) bool {
 	sources, err := s.collectAttachmentArchiveSources(r.Context(), backend, scope, username, entries)
 	if err != nil {
 		writeAttachmentFileError(w, err)
-		return
+		return false
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", attachmentDisposition(attachmentZipFilename(entries)))
-	zipWriter := zip.NewWriter(w)
+	zipWriter := zip.NewWriter(progress.writer(w, 0))
 	for _, source := range sources {
 		header := &zip.FileHeader{
 			Name:   source.Name,
@@ -445,29 +460,29 @@ func (s *pluginServer) serveAttachmentZipDownload(w http.ResponseWriter, r *http
 			header.Method = zip.Store
 			if _, err := zipWriter.CreateHeader(header); err != nil {
 				_ = zipWriter.Close()
-				return
+				return false
 			}
 			continue
 		}
 		reader, err := backend.OpenAttachmentFile(r.Context(), scope, username, source.Path)
 		if err != nil {
 			_ = zipWriter.Close()
-			return
+			return false
 		}
 		writer, err := zipWriter.CreateHeader(header)
 		if err != nil {
 			_ = reader.Close()
 			_ = zipWriter.Close()
-			return
+			return false
 		}
 		_, copyErr := io.Copy(writer, reader)
 		closeErr := reader.Close()
 		if copyErr != nil || closeErr != nil {
 			_ = zipWriter.Close()
-			return
+			return false
 		}
 	}
-	_ = zipWriter.Close()
+	return zipWriter.Close() == nil
 }
 
 func (s *pluginServer) collectAttachmentArchiveSources(ctx context.Context, backend attachmentFileBackend, scope AgentScope, username string, entries []attachmentFileEntry) ([]attachmentArchiveSource, error) {
