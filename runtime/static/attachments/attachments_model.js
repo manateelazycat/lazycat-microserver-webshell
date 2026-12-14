@@ -5,7 +5,7 @@ export const attachmentRecentlyModifiedWindowSeconds = 5 * 60;
 
 export const attachmentBrowserDefaultSort = Object.freeze({ key: "name", direction: "asc" });
 
-// The browser remembers sort preferences in localStorage.
+// The browser remembers the last directory and sort choice in localStorage.
 // Keep the storage key scoped to both the target and the project root so that
 // two LightOS instances which happen to use the same absolute path cannot
 // overwrite one another's browser state.

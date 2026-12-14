@@ -184,15 +184,10 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
     sessions.className = "desktop-workspace-sessions";
     sessions.id = `desktopWorkspaceSessions-${++sectionSequence}`;
     toggle.setAttribute("aria-controls", sessions.id);
-    const message = documentObject.createElement("button");
-    message.type = "button";
-    message.className = "desktop-workspace-message";
-    message.dataset.desktopAction = "retry";
-    sessions.append(message);
     wrapper.append(sessions);
     header.append(name, add, toggle);
     root.append(header, wrapper);
-    const section = { root, toggle, add, name, status, wrapper, sessions, message, rows: new Map() };
+    const section = { root, toggle, add, name, status, wrapper, sessions, rows: new Map() };
     sections.set(selector, section);
     return section;
   };
@@ -289,8 +284,8 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
         section.toggle.setAttribute("aria-label", section.toggle.title);
         section.name.lastChild.textContent = group.name;
         section.name.title = group.name;
-        section.status.dataset.status = !group.running ? "stopped" : group.connecting ? "connecting" : "running";
-        const statusLabel = !group.running ? "已停止" : group.connecting ? "正在连接" : "运行中";
+        section.status.dataset.status = !group.running || group.error ? "stopped" : group.connecting ? "connecting" : "running";
+        const statusLabel = !group.running ? "已停止" : group.error ? "连接异常" : group.connecting ? "正在连接" : "运行中";
         section.status.setAttribute("aria-label", statusLabel);
         section.status.title = statusLabel;
         section.name.setAttribute("aria-disabled", String(!group.running));
@@ -346,9 +341,6 @@ export function createDesktopWorkspaceView({ documentObject = document, windowOb
             section.sessions.insertBefore(entry.row, section.sessions.children[position] || null);
           }
         });
-        section.message.hidden = !group.message || (group.tabs.length > 0 && !group.error);
-        section.message.disabled = !group.error;
-        section.message.textContent = group.message;
       });
     },
     dispose() {

@@ -33,6 +33,7 @@ type pluginServer struct {
 	publishHTTPClient      *http.Client
 	attachmentBackend      attachmentUploadBackend
 	attachmentFilesBackend attachmentFileBackend
+	attachmentDownloads    attachmentDownloadStore
 
 	clientWorkspaceInspectionFallbacks sync.Map
 
