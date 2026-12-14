@@ -918,7 +918,8 @@ export function createAttachmentsController({
       onImportClipboard: importFromClipboard,
       onOpenBrowser: openBrowser,
       onOpenDialog: openDialog,
-      onSelectFiles: () => shouldChooseUploadSource() ? openPhotoLibrary() : openFilePicker(),
+      // Android's photo picker only accepts media. Upload needs the general file picker.
+      onSelectFiles: () => !isAndroid && shouldChooseUploadSource() ? openPhotoLibrary() : openFilePicker(),
       onChooseUploadLibrary: openPhotoLibrary,
       onChooseUploadCamera: () => showDialog("camera"),
       // WebKit routes the generic data type straight to Files, where media files are still selectable.
