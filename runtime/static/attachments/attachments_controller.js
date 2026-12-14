@@ -783,6 +783,7 @@ export function createAttachmentsController({
     return true;
   };
 
+  const openPhotoLibrary = () => openFilePicker({ accept: "image/*,video/*", photoLibrary: true });
   const selectFiles = () => shouldChooseUploadSource() ? showDialog("upload") : openFilePicker();
 
   const handleFileInputChange = () => {
@@ -917,8 +918,8 @@ export function createAttachmentsController({
       onImportClipboard: importFromClipboard,
       onOpenBrowser: openBrowser,
       onOpenDialog: openDialog,
-      onSelectFiles: selectFiles,
-      onChooseUploadLibrary: () => openFilePicker({ accept: "image/*,video/*", photoLibrary: true }),
+      onSelectFiles: () => shouldChooseUploadSource() ? openPhotoLibrary() : openFilePicker(),
+      onChooseUploadLibrary: openPhotoLibrary,
       onChooseUploadCamera: () => showDialog("camera"),
       // WebKit routes the generic data type straight to Files, where media files are still selectable.
       onChooseUploadBrowse: () => openFilePicker(isIOS ? { accept: "application/octet-stream" } : undefined),
