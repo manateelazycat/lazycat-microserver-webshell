@@ -98,7 +98,7 @@ export function createAttachmentsController({
   );
   const uploadIsCurrent = (upload) => !disposed && uploads.get(upload?.id) === upload;
 
-  const readBrowserSort = (scope) => {
+  const readBrowserMemory = (scope) => {
     if (!scope || !storage?.getItem) {
       return null;
     }
@@ -106,20 +106,27 @@ export function createAttachmentsController({
       const stored = JSON.parse(storage.getItem(
         attachmentBrowserStorageKey({ targetName: browserTargetName, root: scope }, storagePrefix),
       ) || "null");
-      return stored ? normalizeAttachmentBrowserSort(stored.sort || stored) : null;
+      if (!stored) {
+        return null;
+      }
+      const path = String(stored.path || stored.currentPath || "").trim();
+      return {
+        path: path.startsWith("/") ? normalizeAttachmentBrowserPath(path) : "",
+        sort: normalizeAttachmentBrowserSort(stored.sort || stored),
+      };
     } catch {
       return null;
     }
   };
 
-  const persistBrowserSort = () => {
-    if (!browserMemoryScope || !storage?.setItem || !browserTargetName) {
+  const persistBrowserMemory = () => {
+    if (!browserMemoryScope || !browserCurrentPath || !storage?.setItem || !browserTargetName) {
       return false;
     }
     try {
       storage.setItem(
         attachmentBrowserStorageKey({ targetName: browserTargetName, root: browserMemoryScope }, storagePrefix),
-        JSON.stringify({ sort: browserSort }),
+        JSON.stringify({ path: browserCurrentPath, sort: browserSort }),
       );
       return true;
     } catch {
@@ -285,25 +292,35 @@ export function createAttachmentsController({
     setBrowserFeedback("");
     renderBrowser({ scrollToTop });
     try {
-      const payload = await api.list({ targetName, path });
+      let payload = await api.list({ targetName, path });
       if (!browserRequestIsCurrent(generation, targetName)) {
         return (browserEntries || []).map((entry) => ({ ...entry }));
       }
-      const resolvedPath = normalizeAttachmentBrowserPath(payload?.path || path || "/");
-      const resolvedParentPath = String(payload?.parent || "").trim();
+      let resolvedPath = normalizeAttachmentBrowserPath(payload?.path || path || "/");
+      // Keep the first listing's project partition while browsing other directories.
+      if (!browserMemoryScope) {
+        const scope = resolveBrowserMemoryScope(payload, resolvedPath, payload?.parent);
+        const remembered = readBrowserMemory(scope);
+        if (remembered?.path && remembered.path !== resolvedPath) {
+          try {
+            payload = await api.list({ targetName, path: remembered.path });
+            resolvedPath = normalizeAttachmentBrowserPath(payload?.path || remembered.path);
+          } catch {
+            // Keep the initial directory if the remembered directory cannot be opened.
+          }
+        }
+        if (!browserRequestIsCurrent(generation, targetName)) {
+          return (browserEntries || []).map((entry) => ({ ...entry }));
+        }
+        browserMemoryScope = scope;
+        browserSort = remembered?.sort || browserSort;
+      }
       browserCurrentPath = resolvedPath;
-      browserParentPath = resolvedParentPath;
+      browserParentPath = String(payload?.parent || "").trim();
       browserSelectedPaths = new Set();
       browserEntries = normalizeAttachmentEntries(payload?.entries);
       browserEntriesByPath = new Map(browserEntries.map((entry) => [entry.path, entry]));
-      // Establish the project partition from the first listing and keep it
-      // stable while navigating. In a non-Git tree the server's fallback is
-      // the initial path's parent; recomputing it for every child directory
-      // would otherwise create a different storage bucket on each visit.
-      if (!browserMemoryScope) {
-        browserMemoryScope = resolveBrowserMemoryScope(payload, resolvedPath, resolvedParentPath);
-        browserSort = readBrowserSort(browserMemoryScope) || browserSort;
-      }
+      persistBrowserMemory();
       return browserEntries.map((entry) => ({ ...entry }));
     } catch (error) {
       if (browserRequestIsCurrent(generation, targetName)) {
@@ -949,7 +966,7 @@ export function createAttachmentsController({
         }
         browserSort = cycleAttachmentBrowserSort(browserSort, key);
         renderBrowser();
-        persistBrowserSort();
+        persistBrowserMemory();
       },
       onTouchEnd: resetBrowserEdgeSwipe,
       onTouchMove: handleBrowserTouchMove,
